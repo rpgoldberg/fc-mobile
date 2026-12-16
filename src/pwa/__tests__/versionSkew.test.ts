@@ -87,8 +87,9 @@ describe('VERSION-SKEW: a chunk failure while the server serves a newer build', 
 describe('VERSION-SKEW: no reload where it could lose a page that works', () => {
   it.each<[string, SkewDeps['fetch']]>([
     ['offline (the fetch fails)', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch')))],
-    ['a 5xx', vi.fn(async () => new Response('down', { status: 503 }))],
-    ['a 404 for the page itself', vi.fn(async () => new Response('', { status: 404 }))],
+    // even a body that names another build: only a 200 is the server's answer
+    ['a 5xx', vi.fn(async () => new Response(page('sha-next'), { status: 503 }))],
+    ['a 404 for the page itself', vi.fn(async () => new Response(page('sha-next'), { status: 404 }))],
     ['a redirect (a login in front)', vi.fn(async () => Object.defineProperty(new Response(page('sha-next')), 'redirected', { value: true }))],
     ['the holding page (no build named)', vi.fn(async () => new Response('<!doctype html><title>soon</title>', { status: 200 }))],
   ])('%s: no reload, no prompt', async (_, fetch) => {
