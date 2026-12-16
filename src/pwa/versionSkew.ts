@@ -167,3 +167,34 @@ export function inputSeen(target: Pick<EventTarget, 'addEventListener'>): () => 
   for (const kind of INPUT_EVENTS) target.addEventListener(kind, () => (seen = true), { capture: true, passive: true });
   return () => seen;
 }
+
+type PageWindow = Pick<Window, 'addEventListener' | 'fetch' | 'document' | 'navigator' | 'sessionStorage'> & {
+  location: Pick<Location, 'reload'>;
+};
+
+/**
+ * Start the recovery on this page (main.tsx): the page's sessionStorage (none where reading it throws), its fetch,
+ * reload and fc-build meta; reloads only before the first input; a new worker about to take the page (no other app
+ * page open, as the page locks show) brings the new build instead.
+ */
+export function startSkewRecoveryIn(win: PageWindow): { idle(): Promise<void> } {
+  const sawInput = inputSeen(win);
+  const locks = 'locks' in win.navigator ? win.navigator.locks : undefined;
+  holdPageLock(locks);
+  let storage: Storage | undefined;
+  try {
+    storage = win.sessionStorage;
+  } catch {
+    storage = undefined;
+  }
+  return startVersionSkewRecovery({
+    window: win,
+    storage,
+    fetch: (input, init) => win.fetch(input, init),
+    reload: () => win.location.reload(),
+    pageBuild: () => win.document.querySelector('meta[name="fc-build"]')?.getAttribute('content') ?? null,
+    holds: sawInput,
+    workerUpdate: () =>
+      workerTakesOver('serviceWorker' in win.navigator ? win.navigator.serviceWorker : undefined, () => otherPagesOpen(locks), SKEW_CHECK_MS),
+  });
+}

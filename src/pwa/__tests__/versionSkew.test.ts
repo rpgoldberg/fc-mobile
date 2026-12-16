@@ -7,6 +7,7 @@ import {
   inputSeen,
   otherPagesOpen,
   skewFound,
+  startSkewRecoveryIn,
   startVersionSkewRecovery,
   workerTakesOver,
   type SkewDeps,
@@ -314,5 +315,75 @@ describe('VERSION-SKEW: other app pages open', () => {
         throw new TypeError('no');
       }),
     } as never);
+  });
+});
+
+// The wiring main.tsx runs: the page's own storage, fetch, reload, build meta, input, locks and worker.
+describe('VERSION-SKEW: started on a page', () => {
+  function fakePage(over: { storage?: 'throws' | 'none'; locks?: boolean; serviceWorker?: object } = {}) {
+    const target = new EventTarget();
+    const reload = vi.fn();
+    const request = vi.fn(() => new Promise(() => undefined));
+    const query = vi.fn(async () => ({ held: [{ name: PAGE_LOCK }], pending: [] }));
+    const doc = document.implementation.createHTMLDocument('p');
+    doc.head.innerHTML = '<meta name="fc-build" content="sha-now" />';
+    const navigator: Record<string, unknown> = {};
+    if (over.locks !== false) navigator.locks = { request, query };
+    if (over.serviceWorker) navigator.serviceWorker = over.serviceWorker;
+    const win = {
+      addEventListener: target.addEventListener.bind(target),
+      dispatchEvent: target.dispatchEvent.bind(target),
+      get sessionStorage() {
+        if (over.storage === 'throws') throw new DOMException('blocked', 'SecurityError');
+        return memoryStorage();
+      },
+      fetch: vi.fn(async () => new Response(page('sha-next'), { status: 200 })),
+      location: { reload },
+      document: doc,
+      navigator,
+    };
+    const failChunk = async (recovery: { idle(): Promise<void> }) => {
+      target.dispatchEvent(new Event('vite:preloadError'));
+      await recovery.idle();
+    };
+    return { win, reload, request, query, failChunk, target };
+  }
+
+  it('reads the page build from its meta, asks its own server, and reloads once before any input', async () => {
+    const p = fakePage();
+    const recovery = startSkewRecoveryIn(p.win as never);
+    await p.failChunk(recovery);
+    expect(p.win.fetch).toHaveBeenCalledWith('/index.html', expect.objectContaining({ cache: 'no-store' }));
+    expect(p.reload).toHaveBeenCalledTimes(1);
+    expect(p.request).toHaveBeenCalledWith(PAGE_LOCK, { mode: 'shared' }, expect.any(Function));
+  });
+
+  it('after input on the page: no reload, the prompt offers it', async () => {
+    const p = fakePage();
+    const recovery = startSkewRecoveryIn(p.win as never);
+    p.target.dispatchEvent(new Event('keydown'));
+    await p.failChunk(recovery);
+    expect(p.reload).not.toHaveBeenCalled();
+    expect(skewFound.value).toBe(true);
+  });
+
+  it('sessionStorage that throws on access: never reloads', async () => {
+    const p = fakePage({ storage: 'throws' });
+    const recovery = startSkewRecoveryIn(p.win as never);
+    await p.failChunk(recovery);
+    expect(p.reload).not.toHaveBeenCalled();
+  });
+
+  it('a page alone with a new worker on its way leaves the page to it; no lock manager means not known, so it reloads', async () => {
+    const reg = { active: {}, installing: null as object | null, waiting: null, update: vi.fn(async () => void (reg.installing = {})) };
+    const sw = { controller: null, getRegistration: vi.fn(async () => reg) };
+    const alone = fakePage({ serviceWorker: sw });
+    await alone.failChunk(startSkewRecoveryIn(alone.win as never));
+    expect(alone.query).toHaveBeenCalled();
+    expect(alone.reload).not.toHaveBeenCalled();
+    reg.installing = null;
+    const noLocks = fakePage({ serviceWorker: sw, locks: false });
+    await noLocks.failChunk(startSkewRecoveryIn(noLocks.win as never));
+    expect(noLocks.reload).toHaveBeenCalledTimes(1);
   });
 });
