@@ -1,7 +1,16 @@
 // VERSION-SKEW (PWA-464): a lazy chunk that failed because the server now serves a newer build reloads the page once;
 // an unreachable server (offline, a timeout, a 5xx), the same build, or input that would be lost never reloads it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { inputSeen, skewFound, startVersionSkewRecovery, workerTakesOver, type SkewDeps } from '../versionSkew';
+import {
+  PAGE_LOCK,
+  holdPageLock,
+  inputSeen,
+  otherPagesOpen,
+  skewFound,
+  startVersionSkewRecovery,
+  workerTakesOver,
+  type SkewDeps,
+} from '../versionSkew';
 
 const KEY = 'fc-skew-reload';
 const page = (build: string) => `<!doctype html><html><head><meta name="fc-build" content="${build}" /></head><body></body></html>`;
@@ -202,11 +211,11 @@ describe('VERSION-SKEW: automatic only before the first input', () => {
   });
 });
 
-// A page no worker controls while the new build's worker installs. If no page holds N, that worker activates and claims
-// this page (it then runs N+1): a reload of ours would race it, be claimed by N's worker first, and hold N+1 back. So we
-// leave the page to it. If it stays waiting (another tab holds N), our reload into N is the consistent build, and the
-// plugin's prompt then offers N+1.
-describe('VERSION-SKEW: a new worker that activates takes the page', () => {
+// A page no worker controls while the new build's worker installs. With no other app page open (none holds N), that
+// worker activates and claims this page (it then runs N+1): a reload of ours would race it, be claimed by N's worker
+// first, and hold N+1 back. So we leave the page to it. With another page open, the new worker waits: our reload into N
+// is the consistent build, and the plugin's prompt then offers N+1.
+describe('VERSION-SKEW: a new worker that will activate takes the page', () => {
   it('no reload, no note, no skew prompt while the worker takes the page; a later failure without one still reloads', async () => {
     let worker = true;
     const r = rig({ workerUpdate: async () => worker });
@@ -220,76 +229,90 @@ describe('VERSION-SKEW: a new worker that activates takes the page', () => {
     expect(skewFound.value).toBe(true);
   });
 
-  class FakeWorker extends EventTarget {
-    state: ServiceWorkerState;
-    constructor(state: ServiceWorkerState) {
-      super();
-      this.state = state;
-    }
-    to(state: ServiceWorkerState) {
-      this.state = state;
-      this.dispatchEvent(new Event('statechange'));
-    }
-  }
-  type Reg = { active: object | null; installing: FakeWorker | null; waiting: FakeWorker | null; update: () => Promise<unknown> };
+  type Reg = { active: object | null; installing: object | null; waiting: object | null; update: () => Promise<unknown> };
   const container = (reg: Reg | undefined, controller: object | null = null) => ({
     controller,
     getRegistration: vi.fn(async () => reg),
   });
   const reg = (over: Partial<Reg> = {}): Reg => ({ active: {}, installing: null, waiting: null, update: vi.fn(async () => undefined), ...over });
-  /** A registration whose update finds `next` installing. */
-  const updating = (next: FakeWorker) => {
+  /** A registration whose update finds the new build's worker installing. */
+  const updating = () => {
     const r = reg();
     r.update = vi.fn(async () => {
-      r.installing = next;
+      r.installing = {};
     });
     return r;
   };
+  const alone = async () => false;
 
-  it('the update finds the new build installing and it activates (no page holds N): it takes the page', async () => {
-    const next = new FakeWorker('installing');
-    const r = updating(next);
-    const taken = workerTakesOver(container(r) as never, 500, 100);
-    await vi.waitFor(() => expect(r.update).toHaveBeenCalled());
-    next.to('installed');
-    next.to('activating');
-    expect(await taken).toBe(true);
-    // ... also when it is already activating by the time we look, or activates within the grace after installed
-    expect(await workerTakesOver(container(reg({ waiting: new FakeWorker('activated') })) as never, 500, 100)).toBe(true);
-    const late = new FakeWorker('installed');
-    const lateTaken = workerTakesOver(container(reg({ waiting: late })) as never, 500, 100);
-    setTimeout(() => late.to('activating'), 20);
-    expect(await lateTaken).toBe(true);
+  it('alone (no other app page holds N) and the update finds the new build: the worker takes the page', async () => {
+    const r = updating();
+    expect(await workerTakesOver(container(r) as never, alone, 50)).toBe(true);
+    expect(r.update).toHaveBeenCalledTimes(1);
+    expect(await workerTakesOver(container(reg({ waiting: {} })) as never, alone, 50)).toBe(true);
   });
 
-  it('it stays waiting past the grace (another tab holds N), or it fails (redundant): we reload', async () => {
-    expect(await workerTakesOver(container(reg({ waiting: new FakeWorker('installed') })) as never, 500, 30)).toBe(false);
-    const failing = new FakeWorker('installing');
-    const r = updating(failing);
-    const taken = workerTakesOver(container(r) as never, 500, 30);
-    await vi.waitFor(() => expect(r.update).toHaveBeenCalled());
-    failing.to('redundant');
-    expect(await taken).toBe(false);
+  it('another app page open (it holds N, so the new worker waits), or not known: we reload into N', async () => {
+    const r = updating();
+    expect(await workerTakesOver(container(r) as never, async () => true, 50)).toBe(false);
+    expect(await workerTakesOver(container(updating()) as never, async () => undefined, 50)).toBe(false);
+    expect(r.update).not.toHaveBeenCalled();
   });
 
   it('no worker support, a controlled page, no registration, none active yet, or nothing new: we reload', async () => {
-    expect(await workerTakesOver(undefined, 50)).toBe(false);
+    expect(await workerTakesOver(undefined, alone, 50)).toBe(false);
     const controlled = reg();
-    expect(await workerTakesOver(container(controlled, {}) as never, 50)).toBe(false);
+    expect(await workerTakesOver(container(controlled, {}) as never, alone, 50)).toBe(false);
     expect(controlled.update).not.toHaveBeenCalled();
-    expect(await workerTakesOver(container(undefined) as never, 50)).toBe(false);
-    expect(await workerTakesOver(container(reg({ active: null, installing: new FakeWorker('installing') })) as never, 50)).toBe(false);
-    expect(await workerTakesOver(container(reg()) as never, 50)).toBe(false);
+    expect(await workerTakesOver(container(undefined) as never, alone, 50)).toBe(false);
+    expect(await workerTakesOver(container(reg({ active: null, installing: {} })) as never, alone, 50)).toBe(false);
+    expect(await workerTakesOver(container(reg()) as never, alone, 50)).toBe(false);
   });
 
-  it('an update that fails, never answers, or a worker still installing at the timeout: we reload (after the timeout at most)', async () => {
+  it('an update or a lookup that fails or never answers: we reload (after the timeout at most)', async () => {
     const failing = reg({ update: vi.fn(async () => Promise.reject(new TypeError('sw.js 404'))) });
-    expect(await workerTakesOver(container(failing) as never, 50)).toBe(false);
+    expect(await workerTakesOver(container(failing) as never, alone, 50)).toBe(false);
     const lookupFails = { controller: null, getRegistration: vi.fn(async () => Promise.reject(new DOMException('no', 'SecurityError'))) };
-    expect(await workerTakesOver(lookupFails as never, 50)).toBe(false);
+    expect(await workerTakesOver(lookupFails as never, alone, 50)).toBe(false);
     const started = Date.now();
-    expect(await workerTakesOver(container(reg({ update: () => new Promise(() => undefined) })) as never, 50)).toBe(false);
-    expect(await workerTakesOver(container(updating(new FakeWorker('installing'))) as never, 50)).toBe(false);
+    expect(await workerTakesOver(container(reg({ update: () => new Promise(() => undefined) })) as never, alone, 50)).toBe(false);
+    expect(await workerTakesOver(container(updating()) as never, () => new Promise(() => undefined), 50)).toBe(false);
     expect(Date.now() - started).toBeLessThan(2_000);
+  });
+});
+
+// Every app page holds a shared Web Lock while it lives; the lock manager's snapshot shows every page of the origin.
+describe('VERSION-SKEW: other app pages open', () => {
+  const locks = (names: string[]) => ({ query: vi.fn(async () => ({ held: names.map((name) => ({ name, mode: 'shared' })), pending: [] })) });
+
+  it('counts the held page locks: this page alone is false, two or more is true; other locks do not count', async () => {
+    expect(await otherPagesOpen(locks([PAGE_LOCK]) as never)).toBe(false);
+    expect(await otherPagesOpen(locks([PAGE_LOCK, 'fc-sync', 'other']) as never)).toBe(false);
+    expect(await otherPagesOpen(locks([PAGE_LOCK, PAGE_LOCK]) as never)).toBe(true);
+  });
+
+  it('no lock manager, a failed query, or none held at all (this page could not take its own): not known', async () => {
+    expect(await otherPagesOpen(undefined)).toBeUndefined();
+    expect(await otherPagesOpen({ query: vi.fn(async () => Promise.reject(new DOMException('no', 'SecurityError'))) } as never)).toBeUndefined();
+    expect(await otherPagesOpen(locks([]) as never)).toBeUndefined();
+  });
+
+  it('a page takes its lock shared and keeps it for its life; no lock manager or a refused request is harmless', async () => {
+    let held: Promise<unknown> | undefined;
+    const request = vi.fn((_name: string, _opts: LockOptions, cb: () => Promise<unknown>) => {
+      held = cb();
+      return held;
+    });
+    holdPageLock({ request } as never);
+    expect(request).toHaveBeenCalledWith(PAGE_LOCK, { mode: 'shared' }, expect.any(Function));
+    const settled = await Promise.race([held!.then(() => 'released'), new Promise((r) => setTimeout(() => r('held'), 30))]);
+    expect(settled).toBe('held');
+    expect(() => holdPageLock(undefined)).not.toThrow();
+    holdPageLock({ request: vi.fn(() => Promise.reject(new DOMException('no', 'SecurityError'))) } as never);
+    holdPageLock({
+      request: vi.fn(() => {
+        throw new TypeError('no');
+      }),
+    } as never);
   });
 });

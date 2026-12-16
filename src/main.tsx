@@ -4,7 +4,7 @@ import './styles/global.css';
 import './stores/theme';
 import { Root } from './root';
 import { dismissPreSplash } from './pwa/preSplash';
-import { inputSeen, SKEW_CHECK_MS, startVersionSkewRecovery, workerTakesOver } from './pwa/versionSkew';
+import { holdPageLock, inputSeen, otherPagesOpen, SKEW_CHECK_MS, startVersionSkewRecovery, workerTakesOver } from './pwa/versionSkew';
 import { startServiceWorker } from './pwa/updates';
 import { releaseReplacedVNodes } from './utils/releaseReplacedVNodes';
 import { startAccountPrefs } from './local/accountPrefs';
@@ -15,8 +15,11 @@ import { reloadOnAccountChange } from './auth/restore';
 // ACCT-SWITCH: a page the back-forward cache restores after the account changed elsewhere reloads
 reloadOnAccountChange(window);
 // VERSION-SKEW (PWA-464): a lazy chunk lost to a newer build reloads the page once, and only before the person's first
-// input (nothing of theirs to lose); later the prompt offers the reload
+// input (nothing of theirs to lose); later the prompt offers the reload. A new worker about to take the page (no other
+// app page open, as the page locks show) brings the new build instead.
 const sawInput = inputSeen(window);
+const locks = 'locks' in navigator ? navigator.locks : undefined;
+holdPageLock(locks);
 startVersionSkewRecovery({
   window,
   storage: (() => {
@@ -30,7 +33,8 @@ startVersionSkewRecovery({
   reload: () => window.location.reload(),
   pageBuild: () => document.querySelector('meta[name="fc-build"]')?.getAttribute('content') ?? null,
   holds: sawInput,
-  workerUpdate: () => workerTakesOver('serviceWorker' in navigator ? navigator.serviceWorker : undefined, SKEW_CHECK_MS),
+  workerUpdate: () =>
+    workerTakesOver('serviceWorker' in navigator ? navigator.serviceWorker : undefined, () => otherPagesOpen(locks), SKEW_CHECK_MS),
 });
 // MEM-1: before the first render, so no vnode a component replaces keeps the DOM it removed
 releaseReplacedVNodes();

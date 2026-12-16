@@ -30,59 +30,63 @@ export interface SkewDeps {
   pageBuild: () => string | null;
   /** True once a reload could lose something of the person's (inputSeen()). */
   holds: () => boolean;
-  /** True when the new build's worker activates and takes this page (workerTakesOver()): it brings the build, not us. */
+  /** True when the new build's worker will take this page (workerTakesOver()): it brings the build, not us. */
   workerUpdate: () => Promise<boolean>;
   timeoutMs?: number;
 }
 
 export type SkewOutcome = 'reloaded' | 'held' | 'spent' | 'same-build' | 'unreachable' | 'worker';
 
-type NewWorker = Pick<ServiceWorker, 'state'> & Pick<EventTarget, 'addEventListener' | 'removeEventListener'>;
 type WorkerContainer = {
   readonly controller: object | null;
-  getRegistration(): Promise<
-    { active: object | null; installing: NewWorker | null; waiting: NewWorker | null; update(): Promise<unknown> } | undefined
-  >;
+  getRegistration(): Promise<{ active: object | null; installing: object | null; waiting: object | null; update(): Promise<unknown> } | undefined>;
 };
 
-/** How long a new worker may sit installed before it counts as waiting (activation follows install at once otherwise). */
-export const WAITING_GRACE_MS = 1_000;
+/** The shared Web Lock every app page holds for its life: the lock manager's snapshot then counts the open pages. */
+export const PAGE_LOCK = 'fc-page';
 
-/** Resolves true once `worker` activates; false once it fails, or sits installed past `graceMs` (another tab holds N). */
-function activates(worker: NewWorker, graceMs: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    let grace: ReturnType<typeof setTimeout> | undefined;
-    const done = (taken: boolean) => {
-      clearTimeout(grace);
-      worker.removeEventListener('statechange', settle);
-      resolve(taken);
-    };
-    function settle() {
-      if (worker.state === 'activating' || worker.state === 'activated') done(true);
-      else if (worker.state === 'redundant') done(false);
-      else if (worker.state === 'installed') grace ??= setTimeout(() => done(false), graceMs);
-    }
-    worker.addEventListener('statechange', settle);
-    settle();
-  });
+/** Take this page's shared page lock and keep it until the page goes. Without a lock manager, or refused: nothing. */
+export function holdPageLock(locks: Pick<LockManager, 'request'> | undefined): void {
+  try {
+    void locks?.request(PAGE_LOCK, { mode: 'shared' }, () => new Promise<never>(() => undefined)).catch(() => undefined);
+  } catch {
+    // no lock for this page: otherPagesOpen() then says "not known"
+  }
 }
 
 /**
- * Whether the new build's service worker activates and takes this page, which no worker controls: the registration's
- * update finds it, and it activates (no page holds N). Our reload would race it, be claimed by N's worker first, and
- * hold N+1 back. False (our reload, into N, is right) when it stays waiting past `graceMs` (another tab holds N), and for
- * no worker support, a controlled page, no active worker, nothing new, or a failed or hung update (past `timeoutMs`).
+ * Whether another app page of this origin is open (it holds the page lock too). Undefined when that cannot be told: no
+ * lock manager, a failed query, or no page lock held at all (this page could not take its own).
  */
-export async function workerTakesOver(sw: WorkerContainer | undefined, timeoutMs: number, graceMs = WAITING_GRACE_MS): Promise<boolean> {
+export async function otherPagesOpen(locks: Pick<LockManager, 'query'> | undefined): Promise<boolean | undefined> {
+  try {
+    const held = (await locks?.query())?.held?.filter((l) => l.name === PAGE_LOCK).length ?? 0;
+    return held === 0 ? undefined : held > 1;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether the new build's service worker will take this page, which no worker controls: no other app page is open (none
+ * holds N, so the new worker activates and claims this one) and the registration's update finds the new worker. Our
+ * reload would race it, be claimed by N's worker first, and hold N+1 back. False (our reload, into N, is right) when
+ * another page is open or that is not known (the new worker then waits), and for no worker support, a controlled page,
+ * no active worker, nothing new, or a failed or hung lookup or update (past `timeoutMs`).
+ */
+export async function workerTakesOver(
+  sw: WorkerContainer | undefined,
+  pagesElsewhere: () => Promise<boolean | undefined>,
+  timeoutMs: number,
+): Promise<boolean> {
   if (sw === undefined || sw.controller !== null) return false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), timeoutMs)));
   const look = (async () => {
     const reg = await sw.getRegistration();
-    if (!reg?.active) return false;
+    if (!reg?.active || (await pagesElsewhere()) !== false) return false;
     await reg.update();
-    const next = reg.installing ?? reg.waiting;
-    return next !== null && (await activates(next, graceMs));
+    return reg.installing !== null || reg.waiting !== null;
   })().catch(() => false);
   try {
     return await Promise.race([look, late]);
