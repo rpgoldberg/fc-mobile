@@ -1,6 +1,7 @@
 // VERSION-SKEW (PWA-464), forced every run rather than by luck: a page loaded from build N asks for a lazy chunk only
 // after the server serves N+1 (the request is held until then), so the chunk is gone. The page reloads ONCE into a build
-// that works; it never loops; offline or a 5xx never reloads it; unsaved typing holds the reload and the prompt offers it.
+// that works, but only before the person's first input; it never loops; offline, a 5xx, the same build (a rolling deploy)
+// or no sessionStorage never reload it; after any input the prompt (or the error screen's first action) offers Reload.
 import { readFileSync } from 'node:fs';
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import { readStackState } from '../stack/src/client.js';
@@ -60,7 +61,7 @@ test.afterEach(async () => {
  * Holds this page's first request for the lazy chunk until `ship()`, which serves N+1 and lets it go: the chunk then
  * asks N+1, which does not have it. Later requests pass.
  */
-async function holdLazyChunk(page: Page): Promise<{ seen: Promise<void>; ship: () => void }> {
+async function holdLazyChunk(page: Page): Promise<{ seen: Promise<void>; ship: () => void; release: () => void }> {
   let release!: () => void;
   const released = new Promise<void>((r) => (release = r));
   let markSeen!: () => void;
@@ -81,8 +82,12 @@ async function holdLazyChunk(page: Page): Promise<{ seen: Promise<void>; ship: (
       edge.setUpstream('web', next.url);
       release();
     },
+    release,
   };
 }
+
+/** The error screen's first action (the plain Reload). */
+const firstAction = (page: Page) => page.locator('.error-boundary__actions button').first();
 
 function navigations(page: Page): string[] {
   const seen: string[] = [];
@@ -157,8 +162,67 @@ test.describe('with no service worker (a first visit, a browser without one)', (
     expect((await preloadErrors(page)).filter((m) => m.includes('OidcSession-'))).toHaveLength(2);
     expect(await buildOf(page)).not.toBeNull();
     edge.clearFaults();
-    await page.getByRole('button', { name: 'Reload', exact: true }).click();
+    await expect(firstAction(page)).toHaveText('Reload');
+    await firstAction(page).click();
     await expect(signInBanner(page)).toBeVisible({ timeout: 20_000 });
+  });
+
+  test('a rolling deploy: index.html still answers N (an old pod) while the chunk 404s; same build, so no reload, and the error screen offers Reload first', async ({ context }) => {
+    await prepare(context);
+    const page = await context.newPage();
+    const hold = await holdLazyChunk(page);
+    const navs = navigations(page);
+    await page.goto(`${edge.origin}/`, { waitUntil: 'commit' });
+    await hold.seen;
+    edge.addFault({ match: '^/assets/OidcSession-', action: 'status', status: 404, times: 0 });
+    hold.release();
+    await expect(errorScreen(page)).toBeVisible({ timeout: 20_000 });
+    await page.waitForTimeout(3_000);
+    expect(navs).toHaveLength(1);
+    expect((await preloadErrors(page)).filter((m) => m.includes('OidcSession-'))).toHaveLength(1);
+    edge.clearFaults();
+    await expect(firstAction(page)).toHaveText('Reload');
+    await firstAction(page).click();
+    await expect(signInBanner(page)).toBeVisible({ timeout: 20_000 });
+  });
+
+  test('no sessionStorage to note a reload in: never reloads (no loop); the error screen offers Reload first', async ({ context }) => {
+    await prepare(context);
+    await context.addInitScript(() => {
+      Object.defineProperty(window, 'sessionStorage', {
+        get() {
+          throw new DOMException('blocked', 'SecurityError');
+        },
+      });
+    });
+    const page = await context.newPage();
+    const hold = await holdLazyChunk(page);
+    const navs = navigations(page);
+    await page.goto(`${edge.origin}/`, { waitUntil: 'commit' });
+    await hold.seen;
+    hold.ship();
+    await expect(errorScreen(page)).toBeVisible({ timeout: 20_000 });
+    await page.waitForTimeout(3_000);
+    expect(navs).toHaveLength(1);
+    await expect(firstAction(page)).toHaveText('Reload');
+  });
+
+  test('after any input (a tap, no field touched): no automatic reload; the prompt offers it, and its Reload loads N+1', async ({ context }) => {
+    await prepare(context);
+    const page = await context.newPage();
+    const hold = await holdLazyChunk(page);
+    const navs = navigations(page);
+    await page.goto(`${edge.origin}/`, { waitUntil: 'commit' });
+    await hold.seen;
+    await page.waitForFunction(() => document.body !== null);
+    await page.mouse.click(5, 5);
+    hold.ship();
+    await expect(updatePrompt(page)).toBeVisible({ timeout: 20_000 });
+    await page.waitForTimeout(3_000);
+    expect(navs).toHaveLength(1);
+    await updatePrompt(page).getByRole('button', { name: 'Reload' }).click();
+    await expect(signInBanner(page)).toBeVisible({ timeout: 20_000 });
+    expect(navs).toHaveLength(2);
   });
 
   for (const [name, fail] of [
@@ -188,7 +252,7 @@ test.describe('with no service worker (a first visit, a browser without one)', (
     });
   }
 
-  test('unsaved typing holds the reload: the prompt offers it, and its Reload loads N+1', async ({ context }) => {
+  test('typing (input after boot): no automatic reload, the typing stays; the prompt offers it, and its Reload loads N+1', async ({ context }) => {
     await prepare(context);
     const page = await context.newPage();
     const hold = await holdLazyChunk(page);

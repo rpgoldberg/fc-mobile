@@ -7,7 +7,9 @@
 //   cache is never thrown away, and a chunk missing from this very build cannot loop;
 // - once per page life, and not again in the life right after it (a note in sessionStorage; none can be written: no
 //   reload at all);
-// - never over input that would be lost (typing, an edit sheet, an import): the update prompt offers the reload instead.
+// - only while the page boots, before the person's first input in this page life: the app has no app-wide unsaved-input
+//   signal, and before any input nothing can have been typed, opened for editing or imported. Every later failure keeps
+//   the page; the update prompt (and the error screen's Reload, its first action) offers the reload instead.
 // A page a worker controls gets its chunks from the precache and index.html from the same precache, so it never gets
 // here. The error itself is not cancelled: the screen (or a contained boundary) still shows what failed.
 import { signal } from '@preact/signals';
@@ -26,7 +28,7 @@ export interface SkewDeps {
   reload: () => void;
   /** The build this page runs (its fc-build meta). */
   pageBuild: () => string | null;
-  /** True while a reload would lose input (reloadHeld() or unsavedInput()). */
+  /** True once a reload could lose something of the person's (inputSeen()). */
   holds: () => boolean;
   timeoutMs?: number;
 }
@@ -92,34 +94,15 @@ export function startVersionSkewRecovery(deps: SkewDeps): { idle(): Promise<void
   };
 }
 
-const holders = new Set<symbol>();
-
-/** Hold any automatic reload until the returned release runs (an import under way). */
-export function holdReload(): () => void {
-  const token = Symbol('hold');
-  holders.add(token);
-  return () => void holders.delete(token);
-}
-
-export function reloadHeld(): boolean {
-  return holders.size > 0;
-}
+/** The person's input: a tap or click, a touch, a key, a change to a field. */
+const INPUT_EVENTS = ['pointerdown', 'touchstart', 'keydown', 'input'] as const;
 
 /**
- * Input a reload would lose: typed text, a changed box or choice (an edit sheet holds these), or a focused editable
- * region. An untouched form is not held; a form shown with a value the app set (not typed) may be, which only means the
- * prompt asks first.
+ * Whether the person has given this page any input yet (watched from now, in the capture phase, so no handler hides it).
+ * Before that the page is still booting for them: an automatic reload loses nothing of theirs.
  */
-export function unsavedInput(doc: Document): boolean {
-  for (const el of doc.querySelectorAll('input, textarea, select')) {
-    if (el instanceof HTMLSelectElement) {
-      if ([...el.options].some((o) => o.selected !== o.defaultSelected)) return true;
-    } else if (el instanceof HTMLInputElement) {
-      if (el.type === 'checkbox' || el.type === 'radio') {
-        if (el.checked !== el.defaultChecked) return true;
-      } else if (el.type !== 'hidden' && el.type !== 'button' && el.type !== 'submit' && el.value !== el.defaultValue) return true;
-    } else if (el instanceof HTMLTextAreaElement && el.value !== el.defaultValue) return true;
-  }
-  const active = doc.activeElement;
-  return active instanceof HTMLElement && active.closest('[contenteditable=""], [contenteditable="true"]') !== null;
+export function inputSeen(target: Pick<EventTarget, 'addEventListener'>): () => boolean {
+  let seen = false;
+  for (const kind of INPUT_EVENTS) target.addEventListener(kind, () => (seen = true), { capture: true, passive: true });
+  return () => seen;
 }

@@ -6,7 +6,6 @@
 import { useMutation } from '@tanstack/react-query';
 import { importMarkerKey, type ImportMfcExportResponse } from '@figurecollecting/fc-api-contract';
 import { requireSession, type LocalSession } from '../local/session';
-import { holdReload } from '../pwa/versionSkew';
 
 /** import.proto: csv_text is at most 2 MiB of UTF-8. */
 export const IMPORT_MAX_BYTES = 2 * 1024 * 1024;
@@ -42,20 +41,14 @@ export async function runImport(session: LocalSession, csvText: string, exportDa
   // account change left behind (it reloads)
   const account = session.sub();
   if (account === undefined || !session.current()) throw new ImportRefusedError('The account on this device changed. Reload, then import again.');
-  // VERSION-SKEW (PWA-464): no automatic reload from here to the last pull (src/pwa/versionSkew.ts)
-  const release = holdReload();
-  try {
-    // Push first: the import must see every edit this device made.
-    await session.engine.trigger('manual');
-    const state = session.engine.state.peek();
-    if (state.pending > 0) throw new ImportRefusedError(`${changes(state.pending)} still waiting to sync. Import once it has synced.`);
-    if (state.reachability !== 'reachable') throw new ImportRefusedError("Can't reach the server. Importing needs a connection.");
-    const response = await session.clients.import(account).importMfcExport({ csvText, exportDate }, { signal: AbortSignal.timeout(IMPORT_TIMEOUT_MS) });
-    for (let i = 0; i < MARKER_PULLS && (await markerNumber(session)) < response.importNumber; i++) await session.engine.trigger('manual');
-    return response;
-  } finally {
-    release();
-  }
+  // Push first: the import must see every edit this device made.
+  await session.engine.trigger('manual');
+  const state = session.engine.state.peek();
+  if (state.pending > 0) throw new ImportRefusedError(`${changes(state.pending)} still waiting to sync. Import once it has synced.`);
+  if (state.reachability !== 'reachable') throw new ImportRefusedError("Can't reach the server. Importing needs a connection.");
+  const response = await session.clients.import(account).importMfcExport({ csvText, exportDate }, { signal: AbortSignal.timeout(IMPORT_TIMEOUT_MS) });
+  for (let i = 0; i < MARKER_PULLS && (await markerNumber(session)) < response.importNumber; i++) await session.engine.trigger('manual');
+  return response;
 }
 
 export function useMfcImport() {

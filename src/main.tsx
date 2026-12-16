@@ -4,7 +4,7 @@ import './styles/global.css';
 import './stores/theme';
 import { Root } from './root';
 import { dismissPreSplash } from './pwa/preSplash';
-import { reloadHeld, startVersionSkewRecovery, unsavedInput } from './pwa/versionSkew';
+import { inputSeen, startVersionSkewRecovery } from './pwa/versionSkew';
 import { startServiceWorker } from './pwa/updates';
 import { releaseReplacedVNodes } from './utils/releaseReplacedVNodes';
 import { startAccountPrefs } from './local/accountPrefs';
@@ -14,7 +14,9 @@ import { reloadOnAccountChange } from './auth/restore';
 
 // ACCT-SWITCH: a page the back-forward cache restores after the account changed elsewhere reloads
 reloadOnAccountChange(window);
-// VERSION-SKEW (PWA-464): a lazy chunk lost to a newer build reloads the page once, never over unsaved input or an import
+// VERSION-SKEW (PWA-464): a lazy chunk lost to a newer build reloads the page once, and only before the person's first
+// input (nothing of theirs to lose); later the prompt offers the reload
+const sawInput = inputSeen(window);
 startVersionSkewRecovery({
   window,
   storage: (() => {
@@ -27,7 +29,7 @@ startVersionSkewRecovery({
   fetch: (input, init) => window.fetch(input, init),
   reload: () => window.location.reload(),
   pageBuild: () => document.querySelector('meta[name="fc-build"]')?.getAttribute('content') ?? null,
-  holds: () => reloadHeld() || unsavedInput(document),
+  holds: sawInput,
 });
 // MEM-1: before the first render, so no vnode a component replaces keeps the DOM it removed
 releaseReplacedVNodes();

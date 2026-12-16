@@ -1,7 +1,7 @@
 // VERSION-SKEW (PWA-464): a lazy chunk that failed because the server now serves a newer build reloads the page once;
 // an unreachable server (offline, a timeout, a 5xx), the same build, or input that would be lost never reloads it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { holdReload, reloadHeld, skewFound, startVersionSkewRecovery, unsavedInput, type SkewDeps } from '../versionSkew';
+import { inputSeen, skewFound, startVersionSkewRecovery, type SkewDeps } from '../versionSkew';
 
 const KEY = 'fc-skew-reload';
 const page = (build: string) => `<!doctype html><html><head><meta name="fc-build" content="${build}" /></head><body></body></html>`;
@@ -131,7 +131,7 @@ describe('VERSION-SKEW: no reload where it could lose a page that works', () => 
     expect(skewFound.value).toBe(false);
   });
 
-  it('held (unsaved typing, an edit sheet, an import): no reload; the prompt offers it, and a later failure still may', async () => {
+  it('held: no reload; the prompt offers it, and a failure once not held still may', async () => {
     let held = true;
     const r = rig({ holds: () => held });
     await r.chunkFails();
@@ -164,42 +164,29 @@ describe('VERSION-SKEW: no reload where it could lose a page that works', () => 
   });
 });
 
-describe('VERSION-SKEW: what holds the reload', () => {
-  it('an import (or any holder) holds it until released', () => {
-    expect(reloadHeld()).toBe(false);
-    const release = holdReload();
-    const second = holdReload();
-    expect(reloadHeld()).toBe(true);
-    release();
-    release();
-    expect(reloadHeld()).toBe(true);
-    second();
-    expect(reloadHeld()).toBe(false);
+// The app has no app-wide unsaved-input signal, so (the orchestrator's rule) the reload is automatic only while the page
+// boots: before the person's first input in this page life nothing can have been typed. Every later failure keeps the
+// page and offers Reload (the prompt, and the error screen's Reload first).
+describe('VERSION-SKEW: automatic only before the first input', () => {
+  it.each(['pointerdown', 'touchstart', 'keydown', 'input'])('after a %s: no automatic reload, the prompt offers it', async (kind) => {
+    const page = new EventTarget();
+    const sawInput = inputSeen(page);
+    expect(sawInput()).toBe(false);
+    page.dispatchEvent(new Event(kind));
+    expect(sawInput()).toBe(true);
+    const r = rig({ holds: sawInput });
+    await r.chunkFails();
+    expect(r.reload).not.toHaveBeenCalled();
+    expect(skewFound.value).toBe(true);
   });
 
-  it('unsaved input: typed text, a changed box or choice; not an untouched form', () => {
-    document.body.innerHTML = `
-      <input id="t" value="kept" /><textarea id="a">note</textarea>
-      <input id="c" type="checkbox" /><select id="s"><option selected>one</option><option>two</option></select>
-      <input type="hidden" value="x" /><button>go</button>`;
-    expect(unsavedInput(document)).toBe(false);
-    (document.getElementById('t') as HTMLInputElement).value = 'kept and more';
-    expect(unsavedInput(document)).toBe(true);
-    (document.getElementById('t') as HTMLInputElement).value = 'kept';
-    (document.getElementById('a') as HTMLTextAreaElement).value = 'note, edited';
-    expect(unsavedInput(document)).toBe(true);
-    (document.getElementById('a') as HTMLTextAreaElement).value = 'note';
-    (document.getElementById('c') as HTMLInputElement).checked = true;
-    expect(unsavedInput(document)).toBe(true);
-    (document.getElementById('c') as HTMLInputElement).checked = false;
-    (document.getElementById('s') as HTMLSelectElement).selectedIndex = 1;
-    expect(unsavedInput(document)).toBe(true);
-    (document.getElementById('s') as HTMLSelectElement).selectedIndex = 0;
-    expect(unsavedInput(document)).toBe(false);
-    document.body.innerHTML = '<div id="e" contenteditable="true">x</div>';
-    expect(unsavedInput(document)).toBe(false);
-    (document.getElementById('e') as HTMLElement).focus();
-    expect(unsavedInput(document)).toBe(true);
-    document.body.innerHTML = '';
+  it('other events (a scroll, a resize, focus) are not input: the boot reload still happens', async () => {
+    const page = new EventTarget();
+    const sawInput = inputSeen(page);
+    for (const kind of ['scroll', 'resize', 'focus', 'visibilitychange']) page.dispatchEvent(new Event(kind));
+    expect(sawInput()).toBe(false);
+    const r = rig({ holds: sawInput });
+    await r.chunkFails();
+    expect(r.reload).toHaveBeenCalledTimes(1);
   });
 });
