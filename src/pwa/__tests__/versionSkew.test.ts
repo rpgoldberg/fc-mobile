@@ -180,6 +180,16 @@ describe('VERSION-SKEW: automatic only before the first input', () => {
     expect(skewFound.value).toBe(true);
   });
 
+  it('a control that stops its events from bubbling still counts (watched in the capture phase)', () => {
+    const sawInput = inputSeen(window);
+    const button = document.createElement('button');
+    button.addEventListener('pointerdown', (e) => e.stopPropagation());
+    document.body.append(button);
+    button.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(sawInput()).toBe(true);
+    button.remove();
+  });
+
   it('other events (a scroll, a resize, focus) are not input: the boot reload still happens', async () => {
     const page = new EventTarget();
     const sawInput = inputSeen(page);
