@@ -72,7 +72,8 @@ async function holdLazyChunk(page: Page): Promise<{ seen: Promise<void>; ship: (
       markSeen();
       await released;
     }
-    await route.continue();
+    // on through the context's hands-off guard
+    await route.fallback();
   });
   return {
     seen,

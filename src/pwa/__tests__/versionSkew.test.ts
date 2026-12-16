@@ -76,6 +76,19 @@ describe('VERSION-SKEW: a chunk failure while the server serves a newer build', 
     expect(skewFound.value).toBe(true);
   });
 
+  it('with no timeout given, the check still carries one (the default) and reloads', async () => {
+    const events = new EventTarget();
+    const reload = vi.fn();
+    const fetch = vi.fn(async (_: string, init?: RequestInit) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      return new Response(page('sha-next'), { status: 200 });
+    });
+    const r = startVersionSkewRecovery({ window: events, storage: memoryStorage(), fetch, reload, pageBuild: () => 'sha-now', holds: () => false });
+    events.dispatchEvent(new Event('vite:preloadError'));
+    await r.idle();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
   it('chunks failing together ask the server once and reload once', async () => {
     const r = rig();
     await Promise.all([r.chunkFails(), r.chunkFails(), r.chunkFails()]);
@@ -92,6 +105,7 @@ describe('VERSION-SKEW: no reload where it could lose a page that works', () => 
     ['a 404 for the page itself', vi.fn(async () => new Response(page('sha-next'), { status: 404 }))],
     ['a redirect (a login in front)', vi.fn(async () => Object.defineProperty(new Response(page('sha-next')), 'redirected', { value: true }))],
     ['the holding page (no build named)', vi.fn(async () => new Response('<!doctype html><title>soon</title>', { status: 200 }))],
+    ['a page naming an empty build', vi.fn(async () => new Response(page(''), { status: 200 }))],
   ])('%s: no reload, no prompt', async (_, fetch) => {
     const r = rig({ fetch });
     await r.chunkFails();
