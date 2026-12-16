@@ -30,25 +30,50 @@ export interface SkewDeps {
   pageBuild: () => string | null;
   /** True once a reload could lose something of the person's (inputSeen()). */
   holds: () => boolean;
-  /** True when a new worker is on its way to this page (workerTakesOver()): it brings the new build, not our reload. */
+  /** True when the new build's worker activates and takes this page (workerTakesOver()): it brings the build, not us. */
   workerUpdate: () => Promise<boolean>;
   timeoutMs?: number;
 }
 
 export type SkewOutcome = 'reloaded' | 'held' | 'spent' | 'same-build' | 'unreachable' | 'worker';
 
+type NewWorker = Pick<ServiceWorker, 'state'> & Pick<EventTarget, 'addEventListener' | 'removeEventListener'>;
 type WorkerContainer = {
   readonly controller: object | null;
-  getRegistration(): Promise<{ active: object | null; installing: object | null; waiting: object | null; update(): Promise<unknown> } | undefined>;
+  getRegistration(): Promise<
+    { active: object | null; installing: NewWorker | null; waiting: NewWorker | null; update(): Promise<unknown> } | undefined
+  >;
 };
 
+/** How long a new worker may sit installed before it counts as waiting (activation follows install at once otherwise). */
+export const WAITING_GRACE_MS = 1_000;
+
+/** Resolves true once `worker` activates; false once it fails, or sits installed past `graceMs` (another tab holds N). */
+function activates(worker: NewWorker, graceMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const done = (taken: boolean) => {
+      clearTimeout(grace);
+      worker.removeEventListener('statechange', settle);
+      resolve(taken);
+    };
+    function settle() {
+      if (worker.state === 'activating' || worker.state === 'activated') done(true);
+      else if (worker.state === 'redundant') done(false);
+      else if (worker.state === 'installed') grace ??= setTimeout(() => done(false), graceMs);
+    }
+    worker.addEventListener('statechange', settle);
+    settle();
+  });
+}
+
 /**
- * Whether a new service worker is on its way to this page, which no worker controls: the registration's update finds
- * one installing, or one is already waiting. Our reload would then be claimed by the old worker first, landing on N and
- * holding N+1 back; left alone, N+1 claims the page (no page holds N) or the prompt offers it. No worker support, a
- * controlled page, no active worker, nothing new, a failed or a hung update (past `timeoutMs`): false.
+ * Whether the new build's service worker activates and takes this page, which no worker controls: the registration's
+ * update finds it, and it activates (no page holds N). Our reload would race it, be claimed by N's worker first, and
+ * hold N+1 back. False (our reload, into N, is right) when it stays waiting past `graceMs` (another tab holds N), and for
+ * no worker support, a controlled page, no active worker, nothing new, or a failed or hung update (past `timeoutMs`).
  */
-export async function workerTakesOver(sw: WorkerContainer | undefined, timeoutMs: number): Promise<boolean> {
+export async function workerTakesOver(sw: WorkerContainer | undefined, timeoutMs: number, graceMs = WAITING_GRACE_MS): Promise<boolean> {
   if (sw === undefined || sw.controller !== null) return false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), timeoutMs)));
@@ -56,7 +81,8 @@ export async function workerTakesOver(sw: WorkerContainer | undefined, timeoutMs
     const reg = await sw.getRegistration();
     if (!reg?.active) return false;
     await reg.update();
-    return reg.installing !== null || reg.waiting !== null;
+    const next = reg.installing ?? reg.waiting;
+    return next !== null && (await activates(next, graceMs));
   })().catch(() => false);
   try {
     return await Promise.race([look, late]);
@@ -97,10 +123,10 @@ export function startVersionSkewRecovery(deps: SkewDeps): { idle(): Promise<void
     const served = await serverBuild(deps);
     if (served === null) return 'unreachable';
     if (served === deps.pageBuild()) return 'same-build';
+    if (await deps.workerUpdate()) return 'worker';
     skewFound.value = true;
     if (spent) return 'spent';
     if (deps.holds()) return 'held';
-    if (await deps.workerUpdate()) return 'worker';
     try {
       deps.storage!.setItem(NOTE, String(Date.now()));
     } catch {

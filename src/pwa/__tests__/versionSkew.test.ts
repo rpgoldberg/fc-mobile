@@ -202,37 +202,74 @@ describe('VERSION-SKEW: automatic only before the first input', () => {
   });
 });
 
-// A page no worker controls, while a worker of this origin has the new build installing or waiting: our reload would be
-// claimed by the old worker first (the page lands on N and holds N+1 back). The worker path brings a consistent build
-// itself (it claims the page, or the prompt offers it), so no reload of ours.
-describe('VERSION-SKEW: a new worker on its way takes over', () => {
-  it('no reload and no note while the worker takes over; the prompt offers it; a later failure without one still reloads', async () => {
+// A page no worker controls while the new build's worker installs. If no page holds N, that worker activates and claims
+// this page (it then runs N+1): a reload of ours would race it, be claimed by N's worker first, and hold N+1 back. So we
+// leave the page to it. If it stays waiting (another tab holds N), our reload into N is the consistent build, and the
+// plugin's prompt then offers N+1.
+describe('VERSION-SKEW: a new worker that activates takes the page', () => {
+  it('no reload, no note, no skew prompt while the worker takes the page; a later failure without one still reloads', async () => {
     let worker = true;
     const r = rig({ workerUpdate: async () => worker });
     await r.chunkFails();
     expect(r.reload).not.toHaveBeenCalled();
     expect(r.storage?.setItem).not.toHaveBeenCalled();
-    expect(skewFound.value).toBe(true);
+    expect(skewFound.value).toBe(false);
     worker = false;
     await r.chunkFails();
     expect(r.reload).toHaveBeenCalledTimes(1);
+    expect(skewFound.value).toBe(true);
   });
 
-  type Reg = { active: object | null; installing: object | null; waiting: object | null; update: () => Promise<unknown> };
+  class FakeWorker extends EventTarget {
+    state: ServiceWorkerState;
+    constructor(state: ServiceWorkerState) {
+      super();
+      this.state = state;
+    }
+    to(state: ServiceWorkerState) {
+      this.state = state;
+      this.dispatchEvent(new Event('statechange'));
+    }
+  }
+  type Reg = { active: object | null; installing: FakeWorker | null; waiting: FakeWorker | null; update: () => Promise<unknown> };
   const container = (reg: Reg | undefined, controller: object | null = null) => ({
     controller,
     getRegistration: vi.fn(async () => reg),
   });
   const reg = (over: Partial<Reg> = {}): Reg => ({ active: {}, installing: null, waiting: null, update: vi.fn(async () => undefined), ...over });
-
-  it('an update that finds the new build (installing), or one already waiting: the worker takes over', async () => {
-    const installing = reg();
-    installing.update = vi.fn(async () => {
-      installing.installing = {};
+  /** A registration whose update finds `next` installing. */
+  const updating = (next: FakeWorker) => {
+    const r = reg();
+    r.update = vi.fn(async () => {
+      r.installing = next;
     });
-    expect(await workerTakesOver(container(installing) as never, 50)).toBe(true);
-    expect(installing.update).toHaveBeenCalledTimes(1);
-    expect(await workerTakesOver(container(reg({ waiting: {} })) as never, 50)).toBe(true);
+    return r;
+  };
+
+  it('the update finds the new build installing and it activates (no page holds N): it takes the page', async () => {
+    const next = new FakeWorker('installing');
+    const r = updating(next);
+    const taken = workerTakesOver(container(r) as never, 500, 100);
+    await vi.waitFor(() => expect(r.update).toHaveBeenCalled());
+    next.to('installed');
+    next.to('activating');
+    expect(await taken).toBe(true);
+    // ... also when it is already activating by the time we look, or activates within the grace after installed
+    expect(await workerTakesOver(container(reg({ waiting: new FakeWorker('activated') })) as never, 500, 100)).toBe(true);
+    const late = new FakeWorker('installed');
+    const lateTaken = workerTakesOver(container(reg({ waiting: late })) as never, 500, 100);
+    setTimeout(() => late.to('activating'), 20);
+    expect(await lateTaken).toBe(true);
+  });
+
+  it('it stays waiting past the grace (another tab holds N), or it fails (redundant): we reload', async () => {
+    expect(await workerTakesOver(container(reg({ waiting: new FakeWorker('installed') })) as never, 500, 30)).toBe(false);
+    const failing = new FakeWorker('installing');
+    const r = updating(failing);
+    const taken = workerTakesOver(container(r) as never, 500, 30);
+    await vi.waitFor(() => expect(r.update).toHaveBeenCalled());
+    failing.to('redundant');
+    expect(await taken).toBe(false);
   });
 
   it('no worker support, a controlled page, no registration, none active yet, or nothing new: we reload', async () => {
@@ -241,18 +278,18 @@ describe('VERSION-SKEW: a new worker on its way takes over', () => {
     expect(await workerTakesOver(container(controlled, {}) as never, 50)).toBe(false);
     expect(controlled.update).not.toHaveBeenCalled();
     expect(await workerTakesOver(container(undefined) as never, 50)).toBe(false);
-    expect(await workerTakesOver(container(reg({ active: null, installing: {} })) as never, 50)).toBe(false);
+    expect(await workerTakesOver(container(reg({ active: null, installing: new FakeWorker('installing') })) as never, 50)).toBe(false);
     expect(await workerTakesOver(container(reg()) as never, 50)).toBe(false);
   });
 
-  it('an update that fails or never answers is nothing new: we reload (after the timeout at most)', async () => {
+  it('an update that fails, never answers, or a worker still installing at the timeout: we reload (after the timeout at most)', async () => {
     const failing = reg({ update: vi.fn(async () => Promise.reject(new TypeError('sw.js 404'))) });
     expect(await workerTakesOver(container(failing) as never, 50)).toBe(false);
     const lookupFails = { controller: null, getRegistration: vi.fn(async () => Promise.reject(new DOMException('no', 'SecurityError'))) };
     expect(await workerTakesOver(lookupFails as never, 50)).toBe(false);
-    const hung = reg({ update: () => new Promise(() => undefined) });
     const started = Date.now();
-    expect(await workerTakesOver(container(hung) as never, 50)).toBe(false);
+    expect(await workerTakesOver(container(reg({ update: () => new Promise(() => undefined) })) as never, 50)).toBe(false);
+    expect(await workerTakesOver(container(updating(new FakeWorker('installing'))) as never, 50)).toBe(false);
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 });
