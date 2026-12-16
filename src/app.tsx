@@ -10,8 +10,7 @@ import { Onboarding } from './pages/Onboarding';
 import { Privacy } from './pages/Privacy';
 import { isFixtureMode } from './dev-fixtures/fixtures';
 import { errorReportsEnabled } from './config/features';
-import { UpdatePrompt } from './pwa/UpdatePrompt';
-import { UpdatedNotice } from './pwa/UpdatedNotice';
+import { ContainedBoundary } from './components/ui/ErrorBoundary';
 
 // Sign-in is OIDC + PKCE + DPoP against Authentik (src/auth), which owns registration and second
 // factors; the session publishes the page's sync to the screens. Lazy, so the first paint does not
@@ -88,9 +87,12 @@ function AppInner() {
       )}
       <AppShell />
       {errorReportsEnabled() && (
-        <Suspense fallback={null}>
-          <ReportPrompt />
-        </Suspense>
+        // VERSION-SKEW: a sheet the page can do without; its lost chunk is reported, not shown full screen
+        <ContainedBoundary>
+          <Suspense fallback={null}>
+            <ReportPrompt />
+          </Suspense>
+        </ContainedBoundary>
       )}
     </>
   );
@@ -106,12 +108,6 @@ export function App() {
     <AppQueryProvider>
       <AppInner />
       <ToastContainer />
-      {/* Outside AppInner so it shows over onboarding too. The iOS install
-          banner sits in AppShell's layout instead. */}
-      <div class="pwa-notices">
-        <UpdatePrompt />
-        <UpdatedNotice />
-      </div>
     </AppQueryProvider>
   );
 }

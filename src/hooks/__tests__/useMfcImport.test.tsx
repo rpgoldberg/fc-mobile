@@ -9,6 +9,7 @@ import { localSession } from '../../local/session';
 import { serverVersion } from '../../sync/__tests__/engineSupport';
 import { T0 } from '../../sync/__tests__/harness';
 import { ACCOUNT_EPOCH_KEY } from '../../local/accountWrites';
+import { reloadHeld } from '../../pwa/versionSkew';
 import { ImportRefusedError, runImport } from '../useMfcImport';
 
 afterEach(() => {
@@ -68,6 +69,19 @@ describe('runImport', () => {
     const r = await localRig();
     await runImport(r.session, 'ID,Status\n', '2026-10-05');
     expect(r.clients.importAs).toEqual(['user-a']);
+  });
+
+  // VERSION-SKEW (PWA-464): no automatic reload while an import runs (src/pwa/versionSkew.ts); released after it, even failed
+  it('holds the automatic reload while the import runs, and releases it after, also when it fails', async () => {
+    const r = await localRig();
+    let heldDuring: boolean | undefined;
+    r.clients.importMfcExport.mockImplementation(async () => {
+      heldDuring = reloadHeld();
+      throw new ConnectError('down', Code.Unavailable);
+    });
+    await expect(runImport(r.session, 'ID,Status\n', '2026-10-05')).rejects.toThrow();
+    expect(heldDuring).toBe(true);
+    expect(reloadHeld()).toBe(false);
   });
 
   it('reads an unreadable marker as no import yet', async () => {

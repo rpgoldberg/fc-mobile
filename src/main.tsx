@@ -2,9 +2,9 @@ import { render } from 'preact';
 import './styles/global.css';
 // Import theme store for side-effect (applies saved theme on load)
 import './stores/theme';
-import { App } from './app';
-import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { Root } from './root';
 import { dismissPreSplash } from './pwa/preSplash';
+import { reloadHeld, startVersionSkewRecovery, unsavedInput } from './pwa/versionSkew';
 import { startServiceWorker } from './pwa/updates';
 import { releaseReplacedVNodes } from './utils/releaseReplacedVNodes';
 import { startAccountPrefs } from './local/accountPrefs';
@@ -14,6 +14,21 @@ import { reloadOnAccountChange } from './auth/restore';
 
 // ACCT-SWITCH: a page the back-forward cache restores after the account changed elsewhere reloads
 reloadOnAccountChange(window);
+// VERSION-SKEW (PWA-464): a lazy chunk lost to a newer build reloads the page once, never over unsaved input or an import
+startVersionSkewRecovery({
+  window,
+  storage: (() => {
+    try {
+      return window.sessionStorage;
+    } catch {
+      return undefined;
+    }
+  })(),
+  fetch: (input, init) => window.fetch(input, init),
+  reload: () => window.location.reload(),
+  pageBuild: () => document.querySelector('meta[name="fc-build"]')?.getAttribute('content') ?? null,
+  holds: () => reloadHeld() || unsavedInput(document),
+});
 // MEM-1: before the first render, so no vnode a component replaces keeps the DOM it removed
 releaseReplacedVNodes();
 // SC-MOBILE-PREFS: the theme, case look, recent searches and photo picks follow the signed-in account
@@ -22,12 +37,7 @@ startAccountPicks();
 // LGMOB-2: error reports (capture, drafts, sender), a lazy chunk; nothing at all in a build without VITE_ERROR_REPORTS
 if (errorReportsEnabled()) void import('./report/start').then((m) => m.startErrorReports(window));
 
-render(
-  <ErrorBoundary>
-    <App />
-  </ErrorBoundary>,
-  document.getElementById('app')!,
-);
+render(<Root />, document.getElementById('app')!);
 
 dismissPreSplash();
 startServiceWorker();

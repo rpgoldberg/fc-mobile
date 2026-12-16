@@ -1,11 +1,16 @@
 import { useEffect, useState } from 'preact/hooks';
 import { Style } from '../styles/Style';
-import { applyUpdate, updateReady } from './updates';
+import { applyUpdate, reloadToLatest, updateReady } from './updates';
+import { skewFound } from './versionSkew';
 
 /** The page normally reloads within a second of Reload; past this, offer it again. */
 export const RETRY_MS = 10_000;
 
-/** Shown until the user takes the waiting build; there is no dismiss, so an old shell does not linger. */
+/**
+ * Shown until the user takes the waiting build; there is no dismiss, so an old shell does not linger. VERSION-SKEW: also
+ * shown once a chunk of this build is gone from the server (src/pwa/versionSkew.ts), where no worker may wait at all:
+ * its Reload loads the newest build there is.
+ */
 export function UpdatePrompt() {
   const [applying, setApplying] = useState(false);
   useEffect(() => {
@@ -13,11 +18,12 @@ export function UpdatePrompt() {
     const id = setTimeout(() => setApplying(false), RETRY_MS);
     return () => clearTimeout(id);
   }, [applying]);
-  if (!updateReady.value) return null;
+  const waiting = updateReady.value;
+  if (!waiting && !skewFound.value) return null;
 
   const reload = () => {
     setApplying(true);
-    void applyUpdate();
+    void (waiting ? applyUpdate() : reloadToLatest());
   };
 
   return (

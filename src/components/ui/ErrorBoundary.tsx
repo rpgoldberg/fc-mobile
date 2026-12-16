@@ -17,6 +17,27 @@ interface State {
 }
 
 /**
+ * VERSION-SKEW (PWA-464): for a part the page can do without (the error-report sheet). Its failure, a lazy chunk of a
+ * replaced build for one, is reported and the part is left out; the app goes on.
+ */
+export class ContainedBoundary extends Component<Props, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error) {
+    console.warn('[ContainedBoundary] left out after an error:', error.message);
+    void captureFailure(error, 'render');
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+/**
  * Catches render errors and shows a user-friendly recovery screen.
  * Must be a class component (Preact's error boundary pattern).
  */
@@ -102,11 +123,19 @@ export class ErrorBoundary extends Component<Props, State> {
             ) : (
               <>
                 <p class="error-boundary__message">
-                  An unexpected error occurred. You can try again or clear the cache and reload.
+                  An unexpected error occurred. You can reload, try again, or clear the cache and reload.
                 </p>
                 <div class="error-boundary__actions">
+                  {/* VERSION-SKEW: a plain reload first; it clears nothing (a replaced build's lost chunk needs only this) */}
                   <button
                     class="error-boundary__btn error-boundary__btn--primary"
+                    type="button"
+                    onClick={() => window.location.reload()}
+                  >
+                    Reload
+                  </button>
+                  <button
+                    class="error-boundary__btn error-boundary__btn--secondary"
                     type="button"
                     onClick={this.handleRetry}
                   >
