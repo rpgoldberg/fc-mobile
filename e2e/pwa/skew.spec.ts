@@ -90,6 +90,16 @@ async function holdLazyChunk(page: Page): Promise<{ seen: Promise<void>; ship: (
 /** The error screen's first action (the plain Reload). */
 const firstAction = (page: Page) => page.locator('.error-boundary__actions button').first();
 
+/** `p`, or a failure naming what never happened after `ms`. */
+async function within<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([p, new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(what)), ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function navigations(page: Page): string[] {
   const seen: string[] = [];
   page.on('framenavigated', (f) => {
@@ -141,6 +151,51 @@ test('the 464 case, forced: a hard-reloaded page asks for a lazy chunk after N+1
     USER_SUB,
   );
   expect(pending).toEqual(queued);
+});
+
+test('beside another app page still on N: the new worker must wait, so the page reloads once into N, its edits kept, and the prompt then offers N+1', async ({ context }) => {
+  await prepare(context);
+  const side = await context.newPage();
+  await side.goto(`${edge.origin}/manifest.webmanifest`);
+  const queued = await side.evaluate(
+    ([sub, device, ids]) => (window as unknown as { fcOutboxProbe: typeof import('./outboxProbe') }).fcOutboxProbe.queueEdits(sub, device, ids),
+    [USER_SUB, DEVICE, heads.slice(0, 2).map((h) => h.headId)] as [string, string, string[]],
+  );
+  await side.close();
+  const page = await context.newPage();
+  await page.goto(`${edge.origin}/`);
+  await page.waitForFunction(async () => (await navigator.serviceWorker.ready).active?.state === 'activated' && navigator.serviceWorker.controller !== null);
+  const buildN = await buildOf(page);
+  const other = await context.newPage();
+  await other.goto(`${edge.origin}/`);
+  await other.waitForFunction(() => navigator.serviceWorker.controller !== null, undefined, { timeout: 15_000 });
+
+  const hold = await holdLazyChunk(page);
+  const navs = navigations(page);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Page.reload', { ignoreCache: true });
+  await within(hold.seen, 15_000, 'the hard-reloaded page never asked for the lazy chunk');
+  expect(await page.evaluate(() => navigator.serviceWorker.controller)).toBeNull();
+  hold.ship();
+
+  // the hard reload, then exactly one reload of ours, into N (its worker still active: the other page holds it)
+  await expect.poll(() => navs.length, { timeout: 20_000 }).toBe(2);
+  await expect(signInBanner(page)).toBeVisible({ timeout: 20_000 });
+  expect((await preloadErrors(page)).filter((m) => m.includes('OidcSession-'))).toHaveLength(1);
+  await page.waitForTimeout(3_000);
+  expect(navs).toHaveLength(2);
+  await expect(errorScreen(page)).toHaveCount(0);
+  expect(await buildOf(page)).toBe(buildN);
+  const pending = await page.evaluate(
+    (sub) => (window as unknown as { fcOutboxProbe: typeof import('./outboxProbe') }).fcOutboxProbe.pendingEdits(sub),
+    USER_SUB,
+  );
+  expect(pending).toEqual(queued);
+  await expect(async () => {
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(updatePrompt(page)).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await other.close();
 });
 
 test.describe('with no service worker (a first visit, a browser without one)', () => {
