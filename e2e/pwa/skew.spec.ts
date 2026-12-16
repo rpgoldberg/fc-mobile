@@ -1,7 +1,8 @@
 // VERSION-SKEW (PWA-464), forced every run rather than by luck: a page loaded from build N asks for a lazy chunk only
-// after the server serves N+1 (the request is held until then), so the chunk is gone. The page reloads ONCE into a build
-// that works, but only before the person's first input; it never loops; offline, a 5xx, the same build (a rolling deploy)
-// or no sessionStorage never reload it; after any input the prompt (or the error screen's first action) offers Reload.
+// after the server serves N+1 (the request is held until then), so the chunk is gone. With a worker, the new worker takes
+// the page (no reload of ours races it). Without one, the page reloads ONCE into a build that works, but only before the
+// person's first input; it never loops; offline, a 5xx, the same build (a rolling deploy) or no sessionStorage never
+// reload it; after any input the prompt (or the error screen's first action) offers Reload.
 import { readFileSync } from 'node:fs';
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import { readStackState } from '../stack/src/client.js';
@@ -97,7 +98,7 @@ function navigations(page: Page): string[] {
   return seen;
 }
 
-test('the 464 case, forced: a hard-reloaded page asks for a lazy chunk after N+1 ships; it reloads once into a working build, its queued edits kept, and the prompt then offers N+1', async ({ context }) => {
+test('the 464 case, forced: a hard-reloaded page asks for a lazy chunk after N+1 ships; no reload of ours races the worker: N+1 takes the page, its queued edits kept', async ({ context }) => {
   await prepare(context);
   const side = await context.newPage();
   await side.goto(`${edge.origin}/manifest.webmanifest`);
@@ -111,6 +112,9 @@ test('the 464 case, forced: a hard-reloaded page asks for a lazy chunk after N+1
   await page.goto(`${edge.origin}/`);
   await page.waitForFunction(async () => (await navigator.serviceWorker.ready).active?.state === 'activated' && navigator.serviceWorker.controller !== null);
   const buildN = await buildOf(page);
+  const buildNext = /<meta name="fc-build" content="([^"]+)"/.exec(await (await fetch(`${next.url}/index.html`)).text())?.[1];
+  expect(buildNext).toBeTruthy();
+  expect(buildNext).not.toBe(buildN);
 
   const hold = await holdLazyChunk(page);
   const navs = navigations(page);
@@ -120,26 +124,23 @@ test('the 464 case, forced: a hard-reloaded page asks for a lazy chunk after N+1
   expect(await page.evaluate(() => navigator.serviceWorker.controller)).toBeNull();
   hold.ship();
 
-  // The chunk 404s; Vite reports it (the premise); the page reloads once
-  await expect.poll(() => navs.length, { timeout: 20_000 }).toBe(2);
+  // The chunk 404s; Vite reports it (the premise). Our check finds N+1 installing (no page holds N, so it claims this
+  // one): it leaves the page to the worker, whose takeover brings N+1, a consistent, working build
+  await expect.poll(() => buildOf(page).catch(() => null), { timeout: 30_000 }).toBe(buildNext);
   await expect(signInBanner(page)).toBeVisible({ timeout: 20_000 });
   // Vite reported the held chunk (other chunks of N requested after the switch may fail with it)
   expect((await preloadErrors(page)).filter((m) => m.includes('OidcSession-'))).toHaveLength(1);
   await page.waitForTimeout(3_000);
+  // the hard reload, then the worker's takeover: no reload of ours on top (that one would land on N, as in PWA-464's race)
   expect(navs).toHaveLength(2);
+  expect(await page.evaluate(() => sessionStorage.getItem('fc-skew-reload'))).toBeNull();
   await expect(errorScreen(page)).toHaveCount(0);
-  // The active worker (N) serves it from its precache: one consistent, working build
-  expect(await buildOf(page)).toBe(buildN);
+  expect(await page.evaluate(() => navigator.serviceWorker.controller?.scriptURL ?? null)).not.toBeNull();
   const pending = await page.evaluate(
     (sub) => (window as unknown as { fcOutboxProbe: typeof import('./outboxProbe') }).fcOutboxProbe.pendingEdits(sub),
     USER_SUB,
   );
   expect(pending).toEqual(queued);
-  // ... and the app's own check offers N+1
-  await expect(async () => {
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-    await expect(updatePrompt(page)).toBeVisible({ timeout: 2_000 });
-  }).toPass({ timeout: 30_000 });
 });
 
 test.describe('with no service worker (a first visit, a browser without one)', () => {

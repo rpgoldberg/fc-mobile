@@ -30,10 +30,40 @@ export interface SkewDeps {
   pageBuild: () => string | null;
   /** True once a reload could lose something of the person's (inputSeen()). */
   holds: () => boolean;
+  /** True when a new worker is on its way to this page (workerTakesOver()): it brings the new build, not our reload. */
+  workerUpdate: () => Promise<boolean>;
   timeoutMs?: number;
 }
 
-export type SkewOutcome = 'reloaded' | 'held' | 'spent' | 'same-build' | 'unreachable';
+export type SkewOutcome = 'reloaded' | 'held' | 'spent' | 'same-build' | 'unreachable' | 'worker';
+
+type WorkerContainer = {
+  readonly controller: object | null;
+  getRegistration(): Promise<{ active: object | null; installing: object | null; waiting: object | null; update(): Promise<unknown> } | undefined>;
+};
+
+/**
+ * Whether a new service worker is on its way to this page, which no worker controls: the registration's update finds
+ * one installing, or one is already waiting. Our reload would then be claimed by the old worker first, landing on N and
+ * holding N+1 back; left alone, N+1 claims the page (no page holds N) or the prompt offers it. No worker support, a
+ * controlled page, no active worker, nothing new, a failed or a hung update (past `timeoutMs`): false.
+ */
+export async function workerTakesOver(sw: WorkerContainer | undefined, timeoutMs: number): Promise<boolean> {
+  if (sw === undefined || sw.controller !== null) return false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), timeoutMs)));
+  const look = (async () => {
+    const reg = await sw.getRegistration();
+    if (!reg?.active) return false;
+    await reg.update();
+    return reg.installing !== null || reg.waiting !== null;
+  })().catch(() => false);
+  try {
+    return await Promise.race([look, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const FC_BUILD = /<meta name="fc-build" content="([^"]*)"/;
 
@@ -70,6 +100,7 @@ export function startVersionSkewRecovery(deps: SkewDeps): { idle(): Promise<void
     skewFound.value = true;
     if (spent) return 'spent';
     if (deps.holds()) return 'held';
+    if (await deps.workerUpdate()) return 'worker';
     try {
       deps.storage!.setItem(NOTE, String(Date.now()));
     } catch {

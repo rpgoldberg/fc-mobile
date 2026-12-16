@@ -1,7 +1,7 @@
 // VERSION-SKEW (PWA-464): a lazy chunk that failed because the server now serves a newer build reloads the page once;
 // an unreachable server (offline, a timeout, a 5xx), the same build, or input that would be lost never reloads it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { inputSeen, skewFound, startVersionSkewRecovery, type SkewDeps } from '../versionSkew';
+import { inputSeen, skewFound, startVersionSkewRecovery, workerTakesOver, type SkewDeps } from '../versionSkew';
 
 const KEY = 'fc-skew-reload';
 const page = (build: string) => `<!doctype html><html><head><meta name="fc-build" content="${build}" /></head><body></body></html>`;
@@ -29,6 +29,7 @@ function rig(over: Partial<SkewDeps> & { serverBuild?: string; storage?: SkewDep
     reload,
     pageBuild: () => 'sha-now',
     holds: over.holds ?? (() => false),
+    workerUpdate: over.workerUpdate ?? (async () => false),
     timeoutMs: over.timeoutMs ?? 50,
   });
   /** A lazy chunk failed to load, as Vite's preload helper reports it. */
@@ -83,7 +84,7 @@ describe('VERSION-SKEW: a chunk failure while the server serves a newer build', 
       expect(init?.signal).toBeInstanceOf(AbortSignal);
       return new Response(page('sha-next'), { status: 200 });
     });
-    const r = startVersionSkewRecovery({ window: events, storage: memoryStorage(), fetch, reload, pageBuild: () => 'sha-now', holds: () => false });
+    const r = startVersionSkewRecovery({ window: events, storage: memoryStorage(), fetch, reload, pageBuild: () => 'sha-now', holds: () => false, workerUpdate: async () => false });
     events.dispatchEvent(new Event('vite:preloadError'));
     await r.idle();
     expect(reload).toHaveBeenCalledTimes(1);
@@ -198,5 +199,60 @@ describe('VERSION-SKEW: automatic only before the first input', () => {
     const r = rig({ holds: sawInput });
     await r.chunkFails();
     expect(r.reload).toHaveBeenCalledTimes(1);
+  });
+});
+
+// A page no worker controls, while a worker of this origin has the new build installing or waiting: our reload would be
+// claimed by the old worker first (the page lands on N and holds N+1 back). The worker path brings a consistent build
+// itself (it claims the page, or the prompt offers it), so no reload of ours.
+describe('VERSION-SKEW: a new worker on its way takes over', () => {
+  it('no reload and no note while the worker takes over; the prompt offers it; a later failure without one still reloads', async () => {
+    let worker = true;
+    const r = rig({ workerUpdate: async () => worker });
+    await r.chunkFails();
+    expect(r.reload).not.toHaveBeenCalled();
+    expect(r.storage?.setItem).not.toHaveBeenCalled();
+    expect(skewFound.value).toBe(true);
+    worker = false;
+    await r.chunkFails();
+    expect(r.reload).toHaveBeenCalledTimes(1);
+  });
+
+  type Reg = { active: object | null; installing: object | null; waiting: object | null; update: () => Promise<unknown> };
+  const container = (reg: Reg | undefined, controller: object | null = null) => ({
+    controller,
+    getRegistration: vi.fn(async () => reg),
+  });
+  const reg = (over: Partial<Reg> = {}): Reg => ({ active: {}, installing: null, waiting: null, update: vi.fn(async () => undefined), ...over });
+
+  it('an update that finds the new build (installing), or one already waiting: the worker takes over', async () => {
+    const installing = reg();
+    installing.update = vi.fn(async () => {
+      installing.installing = {};
+    });
+    expect(await workerTakesOver(container(installing) as never, 50)).toBe(true);
+    expect(installing.update).toHaveBeenCalledTimes(1);
+    expect(await workerTakesOver(container(reg({ waiting: {} })) as never, 50)).toBe(true);
+  });
+
+  it('no worker support, a controlled page, no registration, none active yet, or nothing new: we reload', async () => {
+    expect(await workerTakesOver(undefined, 50)).toBe(false);
+    const controlled = reg();
+    expect(await workerTakesOver(container(controlled, {}) as never, 50)).toBe(false);
+    expect(controlled.update).not.toHaveBeenCalled();
+    expect(await workerTakesOver(container(undefined) as never, 50)).toBe(false);
+    expect(await workerTakesOver(container(reg({ active: null, installing: {} })) as never, 50)).toBe(false);
+    expect(await workerTakesOver(container(reg()) as never, 50)).toBe(false);
+  });
+
+  it('an update that fails or never answers is nothing new: we reload (after the timeout at most)', async () => {
+    const failing = reg({ update: vi.fn(async () => Promise.reject(new TypeError('sw.js 404'))) });
+    expect(await workerTakesOver(container(failing) as never, 50)).toBe(false);
+    const lookupFails = { controller: null, getRegistration: vi.fn(async () => Promise.reject(new DOMException('no', 'SecurityError'))) };
+    expect(await workerTakesOver(lookupFails as never, 50)).toBe(false);
+    const hung = reg({ update: () => new Promise(() => undefined) });
+    const started = Date.now();
+    expect(await workerTakesOver(container(hung) as never, 50)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 });

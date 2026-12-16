@@ -4,7 +4,7 @@ import './styles/global.css';
 import './stores/theme';
 import { Root } from './root';
 import { dismissPreSplash } from './pwa/preSplash';
-import { inputSeen, startVersionSkewRecovery } from './pwa/versionSkew';
+import { inputSeen, SKEW_CHECK_MS, startVersionSkewRecovery, workerTakesOver } from './pwa/versionSkew';
 import { startServiceWorker } from './pwa/updates';
 import { releaseReplacedVNodes } from './utils/releaseReplacedVNodes';
 import { startAccountPrefs } from './local/accountPrefs';
@@ -30,6 +30,7 @@ startVersionSkewRecovery({
   reload: () => window.location.reload(),
   pageBuild: () => document.querySelector('meta[name="fc-build"]')?.getAttribute('content') ?? null,
   holds: sawInput,
+  workerUpdate: () => workerTakesOver('serviceWorker' in navigator ? navigator.serviceWorker : undefined, SKEW_CHECK_MS),
 });
 // MEM-1: before the first render, so no vnode a component replaces keeps the DOM it removed
 releaseReplacedVNodes();
