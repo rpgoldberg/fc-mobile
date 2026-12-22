@@ -1,6 +1,6 @@
 // Real touch input for the e2e specs: Chromium's own touch pipeline (CDP Input.dispatchTouchEvent), so the browser
 // decides, as on a phone, when a finger scrolls a scroller (and cancels the pointer) and when the page keeps it.
-import type { CDPSession, Page } from '@playwright/test';
+import type { CDPSession, Locator, Page } from '@playwright/test';
 
 const sessions = new WeakMap<Page, CDPSession>();
 
@@ -51,6 +51,20 @@ export async function touchSwipe(page: Page, x: number, y: number, dx: number, d
   const finger = await touchDown(page, x, y);
   await finger.to(x + dx, y + dy, steps, stepMs);
   await finger.end();
+}
+
+/**
+ * A swipe PhotoSwipe must take to the next slide (the next figure) on any host. Its DragHandler.end moves on when the
+ * finger leaves faster than 0.5 px/ms toward it (MIN_NEXT_SLIDE_SPEED, a strict `<`) OR with more than half the slide
+ * dragged; the first move only decides the axis and drags nothing. From the picture's right part (85 % across), 70 % of
+ * the screen in 6 moves drags about 58 % of the slide at about 1 to 2 px/ms, clearing both rules. A shorter swipe (-200
+ * px in 8 moves of 25 px: 39 % dragged) left the release velocity at exactly 0.5 px/ms in about one round of three, and
+ * PhotoSwipe, by its own rule, kept the figure.
+ */
+export async function swipeToNextFigure(page: Page, picture: Locator): Promise<void> {
+  const b = (await picture.boundingBox())!;
+  const vw = page.viewportSize()!.width;
+  await touchSwipe(page, b.x + b.width * 0.85, b.y + b.height / 3, -Math.round(vw * 0.7), 0, 6, 16);
 }
 
 /** One finger tap at (x, y); with `at` (epoch ms), down at `at` and lifted TAP_MS later by the inputs' own times. */

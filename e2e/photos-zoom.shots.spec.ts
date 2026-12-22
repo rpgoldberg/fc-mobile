@@ -3,7 +3,7 @@ import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { atRest } from './sheetRest';
 import { signoffShot } from './signoffShots';
-import { touchDoubleTap, touchDown, touchPinch, touchSwipe, touchTap } from './touch';
+import { swipeToNextFigure, touchDoubleTap, touchDown, touchPinch, touchSwipe, touchTap } from './touch';
 
 /**
  * PHOTOS-ZOOM U2 (bug 6, 12-19: only the photo in use could be zoomed): a photo picked at the Photos sheet's strip zooms by a
@@ -210,6 +210,47 @@ test.describe('U2 items 6-9: nothing closes by accident while the sheet is open'
     await expect(h.sheet).toHaveCount(0);
     await expect(h.picture).not.toHaveAttribute('src', photoUrl('0'));
     if (own !== null) expect(await figureName(page)).toBe(own);
+  });
+
+  test('item 7: with the sheet closed, a swipe changes the figure: three rounds at rest, one 100 ms after the close', async ({ page }, info) => {
+    test.skip(!cover(info.project.name), 'PhotoSwipe only');
+    // four open and close rounds, each waiting for rest, take about 25 s on an idle host: too near the 30 s default
+    test.setTimeout(60_000);
+    await openCase(page);
+    const infoSheet = page.locator('.figure-viewer-sheet');
+    await atRest(infoSheet);
+    const picture = page.locator('.pswp__item[aria-hidden="false"] img.pswp__img');
+    const sheet = page.getByRole('dialog', { name: 'Photos' });
+    for (let round = 1; round <= 4; round++) {
+      await tapAt(page, page.getByRole('button', { name: '5 photos', exact: true }));
+      await atRest(sheet);
+      await tapAt(page, sheet.getByRole('button', { name: 'Close photos' }));
+      await expect(sheet).toHaveCount(0);
+      if (round < 4) {
+        await atRest(picture);
+        await atRest(infoSheet);
+      } else {
+        await page.waitForTimeout(100);
+      }
+      const before = await figureName(page);
+      await swipeToNextFigure(page, picture);
+      await expect.poll(() => figureName(page), { message: `round ${round}: the next figure` }).not.toBe(before);
+      await atRest(picture);
+    }
+  });
+
+  test('item 7b: with the sheet closed, a short slow drag is no swipe: PhotoSwipe keeps the figure (its rule, not ours)', async ({ page }, info) => {
+    test.skip(!cover(info.project.name), 'PhotoSwipe only');
+    await openCase(page);
+    await atRest(page.locator('.figure-viewer-sheet'));
+    const picture = page.locator('.pswp__item[aria-hidden="false"] img.pswp__img');
+    await atRest(picture);
+    const before = await figureName(page);
+    const b = await box(picture);
+    // 120 px at about 0.3 px/ms: under half the slide and under PhotoSwipe's 0.5 px/ms, so it springs back
+    await touchSwipe(page, b.x + b.width * 0.7, b.y + b.height / 3, -120, 0, 8, 40);
+    await atRest(picture);
+    expect(await figureName(page)).toBe(before);
   });
 
   test('item 8: all the way up, a tap on the dimmed picture closes the sheet; the viewer stays', async ({ page }, info) => {

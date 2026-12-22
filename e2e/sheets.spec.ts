@@ -2,7 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { CASE_VIEWPORTS } from './caseViewports';
 import { atRest } from './sheetRest';
-import { touchDown, touchSwipe, touchTap } from './touch';
+import { swipeToNextFigure, touchDown, touchSwipe, touchTap } from './touch';
 
 /**
  * SHEETS-FB1 (Ross's Fold8 session, 10-14): the case's pull-up cards under a real finger (Chromium's touch
@@ -399,7 +399,8 @@ for (const size of FOLD8.filter((v) => v.width < DUAL_PANE_MIN_WIDTH)) {
     const sheet = page.locator('.figure-viewer-sheet');
     await atRest(sheet);
     await atRest(page.locator('.pswp__img').first());
-    await touchSwipe(page, size.width * 0.75, size.height * 0.35, -size.width * 0.5, 0, 8, 16);
+    // decisive by PhotoSwipe's own next-slide rule (half a screen in 8 moves passed on its velocity margin alone)
+    await swipeToNextFigure(page, page.locator('.pswp__item[aria-hidden="false"] img.pswp__img'));
     await expect(counter).not.toHaveText(before);
     // every field shows at the top detent: the handle's tap takes it there, nothing else needed
     await atRest(sheet);
