@@ -12,6 +12,7 @@ export interface OidcConfig {
   clientId: string;
   authorizationEndpoint: string;
   tokenEndpoint: string;
+  revocationEndpoint: string;
   endSessionEndpoint: string;
   scope: string;
   /** The one other issuer a renewed ID token may still name; never a sign-in's. */
@@ -28,6 +29,7 @@ export function oidcConfig(idpOrigin: string = DEFAULT_IDP_ORIGIN): OidcConfig {
     clientId: PROVIDER,
     authorizationEndpoint: `${base}/application/o/authorize/`,
     tokenEndpoint: `${base}/application/o/token/`,
+    revocationEndpoint: `${base}/application/o/revoke/`,
     endSessionEndpoint: `${base}/application/o/${PROVIDER}/end-session/`,
     scope: OIDC_SCOPE,
   };

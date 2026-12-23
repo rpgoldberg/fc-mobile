@@ -93,6 +93,8 @@ export class FakeIdp {
   /** Refresh answers carry only the access token: no rotation, no id_token, no expires_in or scope. */
   bareRefresh = false;
   readonly tokenCalls: TokenCall[] = [];
+  /** The tokens it was asked to revoke, in order. */
+  readonly revocations: string[] = [];
   now: () => number = () => T0;
   private readonly codes = new Map<string, CodeGrant>();
   private readonly refresh = new Map<string, { sub: string; scope: string; state: 'active' | 'rotated' | 'revoked' }>();
@@ -142,6 +144,11 @@ export class FakeIdp {
     return grant !== undefined && nowMs < grant.exp;
   }
 
+  /** The refresh tokens that would still renew. */
+  activeRefreshTokens(): string[] {
+    return [...this.refresh].filter(([, grant]) => grant.state === 'active').map(([token]) => token);
+  }
+
   refreshCount(): number {
     return this.tokenCalls.filter((c) => c.grantType === 'refresh_token' && c.outcome === 'ok').length;
   }
@@ -179,6 +186,14 @@ export class FakeIdp {
 
   readonly handler: Handler = async (req) => {
     const url = new URL(req.url);
+    if (this.origins.has(url.origin) && url.pathname === '/application/o/revoke/' && req.method === 'POST') {
+      // As Authentik 2026.8.7: only the token named goes, a newer one of the same sign-in stays, and any answer is 200
+      const named = new URLSearchParams(await req.text());
+      const grant = this.refresh.get(named.get('token') ?? '');
+      this.revocations.push(named.get('token') ?? '');
+      if (grant !== undefined && named.get('client_id') === this.config.clientId) grant.state = 'revoked';
+      return json(200, {});
+    }
     if (!this.origins.has(url.origin) || url.pathname !== '/application/o/token/' || req.method !== 'POST') {
       return json(404, { error: 'not_found' });
     }
@@ -208,6 +223,7 @@ export class FakeIdp {
       if (grant === undefined || grant.state !== 'active') return fail('invalid_grant');
       this.tokenCalls.push({ grantType, outcome: 'ok' });
       const body = await this.issue(url.origin, grant.sub, grant.scope, null);
+      if (this.bareRefresh) this.refresh.delete(String(body['refresh_token']));
       if (this.bareRefresh) return json(200, { access_token: body['access_token'], token_type: 'Bearer' });
       grant.state = 'rotated';
       return json(200, body);

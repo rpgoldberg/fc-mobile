@@ -117,6 +117,7 @@ describe('OIDC config', () => {
       clientId: 'fc-coordinator',
       authorizationEndpoint: 'https://login.figurecollecting.com/application/o/authorize/',
       tokenEndpoint: 'https://login.figurecollecting.com/application/o/token/',
+      revocationEndpoint: 'https://login.figurecollecting.com/application/o/revoke/',
       endSessionEndpoint: 'https://login.figurecollecting.com/application/o/fc-coordinator/end-session/',
       scope: 'openid profile email offline_access',
       previousIssuer: 'https://auth.mindsignals1.com/application/o/fc-coordinator/',

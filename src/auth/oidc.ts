@@ -148,6 +148,24 @@ export function refreshGrant(
   return tokenRequest(cfg, fetchFn, { grant_type: 'refresh_token', refresh_token: refreshToken }, timeoutMs);
 }
 
+/**
+ * RFC 7009, sent and left: it never rejects and nobody waits for it. The server sends no cross-origin header here
+ * (Authentik 2026.8.7 token_revoke.py), so the request is one that needs none, and its answer cannot be read (it is 200
+ * for an unknown token as well). keepalive: it goes on when the page leaves.
+ */
+export function revokeRefreshToken(cfg: OidcConfig, fetchFn: typeof fetch, refreshToken: string): void {
+  const send = async (): Promise<unknown> =>
+    fetchFn(cfg.revocationEndpoint, {
+      method: 'POST',
+      mode: 'no-cors',
+      credentials: 'omit',
+      keepalive: true,
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token: refreshToken, token_type_hint: 'refresh_token', client_id: cfg.clientId }).toString(),
+    });
+  void send().catch(() => undefined);
+}
+
 /** `answer`, or a NetworkError once `ms` have passed. It does not end the request. */
 export async function answerWithin<T>(answer: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;

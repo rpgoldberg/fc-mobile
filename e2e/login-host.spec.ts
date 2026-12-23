@@ -21,8 +21,10 @@ function idToken(origin: string, nonce?: string, sub = E2E_SUB): string {
 }
 
 interface SignInServer {
-  /** Every request, as "METHOD origin path". */
+  /** Every request but a revocation, as "METHOD origin path". */
   asked: string[];
+  /** The tokens it was asked to revoke, on the new host. */
+  revoked: string[];
   /** Whether the browser has a session on the new host; it starts with none. */
   session: boolean;
   /** Whose session it is, when not the app's account's. */
@@ -34,7 +36,7 @@ interface SignInServer {
 }
 
 async function routeSignInServer(context: BrowserContext): Promise<SignInServer> {
-  const server: SignInServer = { asked: [], session: false, renews: true };
+  const server: SignInServer = { asked: [], revoked: [], session: false, renews: true };
   let nonce = '';
   const html = (status: number, body: string) => ({ status, contentType: 'text/html', body: `<!doctype html><title>sign-in server</title>${body}` });
   // a page that moves on, for the real server's redirect: Playwright cannot answer with a 302 in WebKit
@@ -43,6 +45,11 @@ async function routeSignInServer(context: BrowserContext): Promise<SignInServer>
     await context.route(`${origin}/**`, async (route) => {
       const request = route.request();
       const url = new URL(request.url());
+      if (origin === NEW && url.pathname === '/application/o/revoke/') {
+        // no cross-origin header, as the real one: the app must need none
+        server.revoked.push(new URLSearchParams(request.postData() ?? '').get('token') ?? '');
+        return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+      }
       server.asked.push(`${request.method()} ${url.origin} ${url.pathname}`);
       switch (url.pathname) {
         case '/application/o/authorize/': {
@@ -175,6 +182,8 @@ test('sign-out with an old host’s token renews first, then lands back on the a
     `GET ${NEW} /application/o/fc-coordinator/end-session/`,
   ]);
   await page.waitForURL(`${app}/`, { timeout: 15_000 });
+  // the token that renewal brought is revoked, not the one it replaced
+  expect(server.revoked).toEqual(['rt-new']);
   await page.goto('/profile');
   await expect(page.getByRole('button', { name: 'Sign in' }).first()).toBeVisible({ timeout: 15_000 });
   expect(openedOn(server, OLD)).toEqual([]);
@@ -219,6 +228,8 @@ test('a sign-out whose picture clear is slow shows the loading page as well', as
     expect(await page.getByText("Couldn't load your collection").count()).toBe(0);
     expect(server.asked).toEqual([]);
   }
+  // revoked at the press, not only once the pictures are gone
+  expect(server.revoked).toEqual(['rt-new']);
   await expect.poll(() => server.asked.at(-1), { timeout: 15_000 }).toBe(`GET ${NEW} /application/o/fc-coordinator/end-session/`);
 });
 
@@ -292,6 +303,7 @@ test('sign-out when the renewal is refused ends on the server’s signed-out pag
   await expect(page.getByText(ACCOUNT)).toBeVisible({ timeout: 15_000 });
   await signOut(page);
   await expect(page.getByRole('heading', { name: 'You are signed out' })).toBeVisible({ timeout: 15_000 });
+  expect(server.revoked).toEqual(['rt-old']);
   await page.goto('/profile');
   await expect(page.getByRole('button', { name: 'Sign in' }).first()).toBeVisible({ timeout: 15_000 });
 });
