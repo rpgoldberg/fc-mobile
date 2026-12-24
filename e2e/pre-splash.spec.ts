@@ -51,30 +51,76 @@ interface Sample {
 }
 interface Record {
   removedAt: number;
-  mountedAt: number;
   hiddenAt: number | undefined;
-  firstPaint: number;
+  /** What the app counts its 2.5 s from: the first paint, or its own start where the browser had reported none by then
+   *  (some 10 to 150 ms before the paint reported later: judged from the paint, that fade looks too early under load). */
+  countedFrom: number;
+  /** ms from there to the app's start, as the app read them. */
+  shownAtStart: number;
+  /** Each timer that changed the splash ('there', 'fading', 'gone'), with the ms the app set it for. */
+  steps: { from: string; to: string; wait: number }[];
+  /** When the growth ends on its animation's own clock, its delay included; null without one (reduced motion). */
+  growEnd: number | null;
+  /** The figure and the name at POSES, measured as the fade starts; with reduced motion once, as the splash goes. */
+  poses: Sample[];
   samples: Sample[];
 }
+/** Moments of the growth on its own clock: its start, the end of the hand-over hold, on its way, its end. */
+const POSES = [0, 299, 1250, GROW_MS];
 
-/** Loads the app, recording the figure's and the name's boxes (and the name's opacity) every frame until the splash goes. */
+/**
+ * Loads the app, recording the figure's and the name's boxes (and the name's opacity) every frame until the splash goes.
+ * A page under load may draw no frame for seconds, so the sizes are read at POSES as well: the animations are set to each.
+ */
 async function watchSplash(page: Page): Promise<Record> {
-  await page.addInitScript(() => {
-    const w = window as unknown as { __splash: { removedAt?: number; mountedAt?: number; hiddenAt?: number; samples: unknown[] } };
-    w.__splash = { samples: [] };
+  await page.addInitScript((POSES) => {
+    const w = window as unknown as { __splash: { removedAt?: number; hiddenAt?: number; shownAtStart?: number; countedFrom?: number; steps: unknown[]; growEnd: number | null; poses: unknown[]; samples: unknown[] } };
+    const state = () => {
+      const splash = document.getElementById('pre-splash');
+      return splash === null ? 'gone' : splash.classList.contains('pre-splash--hidden') ? 'fading' : 'there';
+    };
+    w.__splash = { steps: [], growEnd: null, poses: [], samples: [] };
+    // "No longer than it has to" by what the app asks for, not by when a page under load gets to it: the clock and the
+    // paint as the app reads them, and the wait of each timer that changes the splash.
+    let clock = 0;
+    const now = performance.now.bind(performance);
+    performance.now = () => (clock = now());
+    const entries = performance.getEntriesByName.bind(performance);
+    performance.getEntriesByName = (name, type) => {
+      const found = entries(name, type);
+      if (name === 'first-paint' && w.__splash.countedFrom === undefined) {
+        w.__splash.countedFrom = found[0]?.startTime ?? clock;
+        w.__splash.shownAtStart = clock - w.__splash.countedFrom;
+      }
+      return found;
+    };
+    const timer = window.setTimeout.bind(window) as (run: TimerHandler, ms?: number, ...rest: unknown[]) => number;
+    window.setTimeout = ((run: TimerHandler, ms?: number, ...rest: unknown[]) =>
+      typeof run !== 'function'
+        ? timer(run, ms, ...rest)
+        : timer(() => {
+            const from = state();
+            run(...rest);
+            if (state() !== from) w.__splash.steps.push({ from, to: state(), wait: ms });
+          }, ms)) as typeof window.setTimeout;
     let seen = false;
+    let last: HTMLElement | null = null;
     const box = (el: Element) => {
       const r = el.getBoundingClientRect();
       return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
     };
-    const frame = () => {
+    const note = (into: unknown[]) => {
       const art = document.querySelector('#pre-splash .pre-splash__art');
       const name = document.querySelector('#pre-splash .pre-splash__text');
-      if (art === null || name === null) return;
+      if (art === null || name === null) return false;
       const style = getComputedStyle(name);
       const growth = art.getAnimations().find((a) => (a as CSSAnimation).animationName === 'pre-splash-grow');
-      w.__splash.samples.push({ t: performance.now(), art: box(art), text: box(name), nameOpacity: Number(style.opacity), nameFontPx: parseFloat(style.fontSize), animT: growth ? Number(growth.currentTime) : null });
-      requestAnimationFrame(frame);
+      if (growth) w.__splash.growEnd = Number(growth.effect!.getComputedTiming().endTime);
+      into.push({ t: performance.now(), art: box(art), text: box(name), nameOpacity: Number(style.opacity), nameFontPx: parseFloat(style.fontSize), animT: growth ? Number(growth.currentTime) : null });
+      return true;
+    };
+    const frame = () => {
+      if (note(w.__splash.samples)) requestAnimationFrame(frame);
     };
     new MutationObserver(() => {
       const splash = document.getElementById('pre-splash');
@@ -82,50 +128,63 @@ async function watchSplash(page: Page): Promise<Record> {
         seen = true;
         requestAnimationFrame(frame);
       }
-      if (splash?.classList.contains('pre-splash--hidden') && w.__splash.hiddenAt === undefined) w.__splash.hiddenAt = performance.now();
-      if (splash === null && seen && w.__splash.removedAt === undefined) w.__splash.removedAt = performance.now();
-      if (w.__splash.mountedAt === undefined && (document.getElementById('app')?.childElementCount ?? 0) > 0) w.__splash.mountedAt = performance.now();
+      if (splash?.classList.contains('pre-splash--hidden') && w.__splash.hiddenAt === undefined) {
+        w.__splash.hiddenAt = performance.now();
+        const moving = splash.querySelector('.pre-splash__stack')!.getAnimations({ subtree: true });
+        for (const t of POSES) {
+          for (const a of moving) a.currentTime = t;
+          note(w.__splash.poses);
+        }
+      }
+      if (splash === null && last !== null && w.__splash.removedAt === undefined) {
+        w.__splash.removedAt = performance.now();
+        // with reduced motion it goes with no fade before: put back for this one reading, before anything is drawn
+        if (w.__splash.poses.length === 0) {
+          document.body.append(last);
+          note(w.__splash.poses);
+          last.remove();
+        }
+      }
+      last = splash;
     }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
-  });
+  }, POSES);
   await page.goto('/', { waitUntil: 'commit' });
   const splash = page.locator('#pre-splash');
   await expect(splash.locator('svg.pre-splash__art path')).toHaveCount(1);
   await expect(splash).toContainText('FigureCollecting');
   await expect(splash).toHaveCount(0, { timeout: 15_000 });
-  return page.evaluate(() => ({
-    ...(window as unknown as { __splash: Omit<Record, 'firstPaint'> }).__splash,
-    firstPaint: performance.getEntriesByName('first-paint')[0]?.startTime ?? 0,
-  }));
+  return page.evaluate(() => (window as unknown as { __splash: Record }).__splash);
 }
+/** The step that ends the 2.5 s: after what is left of them at the app's start; none by a timer where nothing is left. */
+const afterShown = (r: Record, to: string) => {
+  const wait = GROW_MS + HOLD_MS - r.shownAtStart;
+  return wait > 0 ? [{ from: 'there', to, wait: expect.closeTo(wait, 3) }] : [];
+};
 
 const height = (b: Box) => b.bottom - b.top;
-/** The frames where the figure has reached its target and not yet begun to fade: the beat it holds. */
-const held = (r: Record) => r.samples.filter((s) => s.t - r.firstPaint >= GROW_MS + 100 && s.t - r.firstPaint <= GROW_MS + HOLD_MS - 50);
+/** The figure at its target, by its growth's own clock: as measured at its last pose, and in the frames drawn then. */
+const held = (r: Record) => [r.poses.at(-1)!, ...r.samples.filter((s) => s.animT !== null && s.animT > GROW_MS - 1)];
 
 test('the figure starts at the system splash\'s size at the window\'s centre, grows to 90.1 % of the window\'s height, holds a beat and fades: gone at 3 s', async ({ page }) => {
   const r = await watchSplash(page);
   const H = page.viewportSize()!.height;
-  const at = (s: Sample) => s.t - r.firstPaint;
-  const first = r.samples[0]!;
-  // the first frame: the system splash's figure, centred where the system drew the icon
-  expect(at(first), 'a frame from the start').toBeLessThan(250);
-  expect(Math.abs(height(first.art) - START), `first frame ${height(first.art).toFixed(1)} px, the system splash ${START.toFixed(1)} px`).toBeLessThanOrEqual(1);
+  const [first, holdEnds, onItsWay] = r.poses as [Sample, Sample, Sample, Sample];
+  // at its start: the system splash's figure, centred where the system drew the icon
+  expect(Math.abs(height(first.art) - START), `at the start ${height(first.art).toFixed(1)} px, the system splash ${START.toFixed(1)} px`).toBeLessThanOrEqual(1);
   expect(Math.abs((first.art.top + first.art.bottom) / 2 - H / 2)).toBeLessThanOrEqual(1);
   expect(first.nameOpacity).toBeLessThan(0.05);
   // it holds through Chrome's own 300 ms splash fade (the growth animation's delay, read on the animation's own clock: the
   // first-paint clock can lag it by tens of ms on a loaded runner, so a frame stamped under 280 ms was already growing),
   // then grows smoothly: never smaller than the frame before
   const handover = r.samples.filter((s) => s.animT !== null && s.animT < 299);
-  expect(handover.length, 'frames in the hand-over hold').toBeGreaterThan(0);
-  for (const s of handover) expect(Math.abs(height(s.art) - START), `at ${s.animT} ms of the animation`).toBeLessThanOrEqual(1);
+  for (const s of [holdEnds, ...handover]) expect(Math.abs(height(s.art) - START), `at ${s.animT} ms of the animation`).toBeLessThanOrEqual(1);
   for (let i = 1; i < r.samples.length; i++) expect(height(r.samples[i]!.art)).toBeGreaterThanOrEqual(height(r.samples[i - 1]!.art) - 0.5);
-  const mid = r.samples.find((s) => at(s) >= 1000)!;
-  expect(height(mid.art)).toBeGreaterThan(START + 10);
-  expect(height(mid.art)).toBeLessThan(0.7 * H);
+  expect(height(onItsWay.art)).toBeGreaterThan(START + 10);
+  expect(height(onItsWay.art)).toBeLessThan(0.88 * H);
   // the beat at the target: the silhouette 89-91 % of the window's height (78.9 % of the screen's), its top just
   // below the window's, the name whole inside it
+  expect(r.growEnd, 'the growth\'s own length').toBeCloseTo(GROW_MS, 3);
   const beat = held(r);
-  expect(beat.length, 'frames in the beat').toBeGreaterThan(3);
   for (const s of beat) {
     expect(height(s.art) / H, 'the silhouette\'s share of the window\'s height').toBeGreaterThanOrEqual(TARGET.min);
     expect(height(s.art) / H).toBeLessThanOrEqual(TARGET.max);
@@ -149,10 +208,10 @@ test('the figure starts at the system splash\'s size at the window\'s centre, gr
   // the figure, the gap and the name are one group, centred: the margin above it and below it differ by under 2 % of the height
   const group = { top: name.art.top, bottom: name.text.bottom };
   expect(Math.abs(group.top - (H - group.bottom)) / H, 'margin above vs below the group').toBeLessThan(0.02);
-  // 3 s from first paint: it holds the beat, then fades, and no longer than it has to
-  expect(r.hiddenAt! - r.firstPaint, 'the fade starts after the beat').toBeGreaterThanOrEqual(GROW_MS + HOLD_MS - 50);
-  expect(r.removedAt - r.firstPaint).toBeGreaterThanOrEqual(TOTAL_MS - 50);
-  expect(r.removedAt - Math.max(r.firstPaint + GROW_MS + HOLD_MS, r.mountedAt)).toBeLessThanOrEqual(FADE_MS + 250);
+  // 3 s in all: it holds the beat, then fades, and no longer than it has to
+  expect(r.hiddenAt! - r.countedFrom, 'the fade starts after the beat').toBeGreaterThanOrEqual(GROW_MS + HOLD_MS - 50);
+  expect(r.removedAt - r.countedFrom).toBeGreaterThanOrEqual(TOTAL_MS - 50);
+  expect(r.steps).toEqual([...afterShown(r, 'fading'), { from: 'fading', to: 'gone', wait: FADE_MS }]);
 });
 
 // SPLASH-3: every Fold8 layout, folded or open, portrait or landscape: the group stays inside the safe areas (a punch-hole
@@ -174,7 +233,6 @@ for (const layout of LAYOUTS) {
     const { width: W, height: H } = layout.viewport;
     const { top, bottom, left, right } = layout.insets;
     const beat = held(r);
-    expect(beat.length, 'frames in the beat').toBeGreaterThan(3);
     for (const s of beat) {
       const group = { top: s.art.top, bottom: s.text.bottom, left: Math.min(s.art.left, s.text.left), right: Math.max(s.art.right, s.text.right) };
       // no overlap with any safe-area edge, a margin to spare
@@ -195,9 +253,9 @@ test('with reduced motion the figure stands at the target with its name for the 
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const r = await watchSplash(page);
   const H = page.viewportSize()!.height;
-  expect(r.samples.length).toBeGreaterThan(0);
-  const first = r.samples[0]!;
-  for (const s of r.samples) {
+  expect(r.poses).toHaveLength(1);
+  const first = r.poses[0]!;
+  for (const s of [first, ...r.samples]) {
     expect(Math.abs(height(s.art) - height(first.art)), 'no growth').toBeLessThanOrEqual(1);
     expect(s.nameOpacity).toBeGreaterThan(0.99);
   }
@@ -206,6 +264,6 @@ test('with reduced motion the figure stands at the target with its name for the 
   const group = { top: first.art.top, bottom: first.text.bottom };
   expect(Math.abs(group.top - (H - group.bottom)) / H, 'centred as a group even without the motion').toBeLessThan(0.02);
   expect(r.hiddenAt, 'no fade').toBeUndefined();
-  expect(r.removedAt - r.firstPaint).toBeGreaterThanOrEqual(GROW_MS + HOLD_MS - 50);
-  expect(r.removedAt - Math.max(r.firstPaint + GROW_MS + HOLD_MS, r.mountedAt)).toBeLessThanOrEqual(250);
+  expect(r.removedAt - r.countedFrom).toBeGreaterThanOrEqual(GROW_MS + HOLD_MS - 50);
+  expect(r.steps, 'gone at once').toEqual(afterShown(r, 'gone'));
 });
