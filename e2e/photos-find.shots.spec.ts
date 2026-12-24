@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { SHOT_VIEWPORTS, type ShotViewport } from './caseViewports';
+import { recordInputs, withInputsTold } from './inputRecord';
 import { atRest } from './sheetRest';
 import { signoffShot } from './signoffShots';
 import { touchDown, touchSwipe, touchTap } from './touch';
@@ -116,6 +117,7 @@ const photoUrl = (c: string) => `https://images.figurecollecting.com/d/${c.repea
 test('a photo tapped is the large picture; the sheet slides to its strip and back; a swipe on the picture steps to the next', async ({ page }, testInfo) => {
   const v = shotViewport(testInfo.project.name);
   test.skip(!v.mobile, 'the phone panels');
+  await recordInputs(page, '.photos-sheet');
   await openCase(page);
   await openFigure(page);
   const narrow = v.width < DUAL_PANE_MIN_WIDTH;
@@ -180,7 +182,8 @@ test('a photo tapped is the large picture; the sheet slides to its strip and bac
   await atRest(sheet);
   await expect(sheet).toHaveAttribute('data-detent', 'peek');
   await tap(page, sheet.getByRole('button', { name: 'Close photos' }));
-  await expect(sheet).toHaveCount(0);
+  // once, on a CI host, the sheet was still open 5 s after this tap: the next time says what became of the tap
+  await withInputsTold(page, '.photos-sheet', () => expect(sheet).toHaveCount(0));
   await expect(picture).not.toHaveAttribute('src', photoUrl('0'));
 });
 
