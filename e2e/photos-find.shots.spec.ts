@@ -181,9 +181,10 @@ test('a photo tapped is the large picture; the sheet slides to its strip and bac
   await finger.end();
   await atRest(sheet);
   await expect(sheet).toHaveAttribute('data-detent', 'peek');
+  const tapped = Date.now();
   await tap(page, sheet.getByRole('button', { name: 'Close photos' }));
   // once, on a CI host, the sheet was still open 5 s after this tap: the next time says what became of the tap
-  await withInputsTold(page, '.photos-sheet', () => expect(sheet).toHaveCount(0));
+  await withInputsTold(page, '.photos-sheet', tapped, () => expect(sheet).toHaveCount(0));
   await expect(picture).not.toHaveAttribute('src', photoUrl('0'));
 });
 
