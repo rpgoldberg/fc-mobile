@@ -57,6 +57,10 @@ interface Record {
   countedFrom: number;
   /** ms from there to the app's start, as the app read them. */
   shownAtStart: number;
+  /** Whether the app had been drawn before the step in which it read them: it then ends the splash later than it could. */
+  appWasUp: boolean;
+  /** The growth as it plays, noted before the poses are set: `endsAt` on the page's clock, null while it has not started. */
+  growth?: { paused: boolean; rate: number; endsAt: number | null };
   /** Each timer that changed the splash ('there', 'fading', 'gone'), with the ms the app set it for. */
   steps: { from: string; to: string; wait: number }[];
   /** When the growth ends on its animation's own clock, its delay included; null without one (reduced motion). */
@@ -74,7 +78,7 @@ const POSES = [0, 299, 1250, GROW_MS];
  */
 async function watchSplash(page: Page): Promise<Record> {
   await page.addInitScript((POSES) => {
-    const w = window as unknown as { __splash: { removedAt?: number; hiddenAt?: number; shownAtStart?: number; countedFrom?: number; steps: unknown[]; growEnd: number | null; poses: unknown[]; samples: unknown[] } };
+    const w = window as unknown as { __splash: { removedAt?: number; hiddenAt?: number; shownAtStart?: number; countedFrom?: number; appWasUp?: boolean; growth?: unknown; steps: unknown[]; growEnd: number | null; poses: unknown[]; samples: unknown[] } };
     const state = () => {
       const splash = document.getElementById('pre-splash');
       return splash === null ? 'gone' : splash.classList.contains('pre-splash--hidden') ? 'fading' : 'there';
@@ -83,6 +87,8 @@ async function watchSplash(page: Page): Promise<Record> {
     // "No longer than it has to" by what the app asks for, not by when a page under load gets to it: the clock and the
     // paint as the app reads them, and the wait of each timer that changes the splash.
     let clock = 0;
+    // told by the observer below, so only after the step that drew the app has ended
+    let appUp = false;
     const now = performance.now.bind(performance);
     performance.now = () => (clock = now());
     const entries = performance.getEntriesByName.bind(performance);
@@ -91,6 +97,7 @@ async function watchSplash(page: Page): Promise<Record> {
       if (name === 'first-paint' && w.__splash.countedFrom === undefined) {
         w.__splash.countedFrom = found[0]?.startTime ?? clock;
         w.__splash.shownAtStart = clock - w.__splash.countedFrom;
+        w.__splash.appWasUp = appUp;
       }
       return found;
     };
@@ -123,6 +130,7 @@ async function watchSplash(page: Page): Promise<Record> {
       if (note(w.__splash.samples)) requestAnimationFrame(frame);
     };
     new MutationObserver(() => {
+      appUp ||= (document.getElementById('app')?.childElementCount ?? 0) > 0;
       const splash = document.getElementById('pre-splash');
       if (splash !== null && !seen) {
         seen = true;
@@ -131,6 +139,11 @@ async function watchSplash(page: Page): Promise<Record> {
       if (splash?.classList.contains('pre-splash--hidden') && w.__splash.hiddenAt === undefined) {
         w.__splash.hiddenAt = performance.now();
         const moving = splash.querySelector('.pre-splash__stack')!.getAnimations({ subtree: true });
+        const growth = moving.find((a) => (a as CSSAnimation).animationName === 'pre-splash-grow');
+        if (growth) {
+          const { playState, playbackRate, startTime } = growth;
+          w.__splash.growth = { paused: playState === 'paused', rate: playbackRate, endsAt: startTime === null ? null : Number(startTime) + Number(growth.effect!.getComputedTiming().endTime) };
+        }
         for (const t of POSES) {
           for (const a of moving) a.currentTime = t;
           note(w.__splash.poses);
@@ -179,8 +192,13 @@ test('the figure starts at the system splash\'s size at the window\'s centre, gr
   const handover = r.samples.filter((s) => s.animT !== null && s.animT < 299);
   for (const s of [holdEnds, ...handover]) expect(Math.abs(height(s.art) - START), `at ${s.animT} ms of the animation`).toBeLessThanOrEqual(1);
   for (let i = 1; i < r.samples.length; i++) expect(height(r.samples[i]!.art)).toBeGreaterThanOrEqual(height(r.samples[i - 1]!.art) - 0.5);
-  expect(height(onItsWay.art)).toBeGreaterThan(START + 10);
-  expect(height(onItsWay.art)).toBeLessThan(0.88 * H);
+  // half of the growth's time is over: ease-out has it at 0.685 of the way then (a linear growth is at 0.5)
+  const way = (height(onItsWay.art) - START) / (height(r.poses.at(-1)!.art) - START);
+  expect(Math.abs(way - 0.685), `at ${way.toFixed(3)} of the way after half of its time`).toBeLessThanOrEqual(0.02);
+  // the poses are set by hand: that it also plays, and is at its end by itself before the fade
+  expect(r.growth).toMatchObject({ paused: false, rate: 1 });
+  // a page too busy to draw one frame in all that time has not started it, which is not the app's doing
+  expect(r.growth!.endsAt ?? 0, 'full size before the fade').toBeLessThanOrEqual(r.hiddenAt!);
   // the beat at the target: the silhouette 89-91 % of the window's height (78.9 % of the screen's), its top just
   // below the window's, the name whole inside it
   expect(r.growEnd, 'the growth\'s own length').toBeCloseTo(GROW_MS, 3);
@@ -211,6 +229,7 @@ test('the figure starts at the system splash\'s size at the window\'s centre, gr
   // 3 s in all: it holds the beat, then fades, and no longer than it has to
   expect(r.hiddenAt! - r.countedFrom, 'the fade starts after the beat').toBeGreaterThanOrEqual(GROW_MS + HOLD_MS - 50);
   expect(r.removedAt - r.countedFrom).toBeGreaterThanOrEqual(TOTAL_MS - 50);
+  expect(r.appWasUp, 'the app ends it in the step that draws the app').toBe(false);
   expect(r.steps).toEqual([...afterShown(r, 'fading'), { from: 'fading', to: 'gone', wait: FADE_MS }]);
 });
 
@@ -265,5 +284,6 @@ test('with reduced motion the figure stands at the target with its name for the 
   expect(Math.abs(group.top - (H - group.bottom)) / H, 'centred as a group even without the motion').toBeLessThan(0.02);
   expect(r.hiddenAt, 'no fade').toBeUndefined();
   expect(r.removedAt - r.countedFrom).toBeGreaterThanOrEqual(GROW_MS + HOLD_MS - 50);
+  expect(r.appWasUp, 'the app ends it in the step that draws the app').toBe(false);
   expect(r.steps, 'gone at once').toEqual(afterShown(r, 'gone'));
 });
