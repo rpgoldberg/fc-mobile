@@ -22,8 +22,15 @@
         <!-- /brand:splash-art -->
         <span class="pre-splash__text">FigureCollecting</span>
       </div>
+      <!-- START-RETRY: a start that is slow, or whose files did not load. Shown late by pre-splash.css alone; public/start-again.js does more. -->
+      <div class="pre-splash__help">
+        <p class="pre-splash__slow">Still loading. On a slow connection this can take a little longer.</p>
+        <p class="pre-splash__status" role="status"></p>
+        <a class="pre-splash__again" href="">Try Again</a>
+      </div>
     </div>
     <div id="app"></div>
+    <script async src="/start-again.js"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

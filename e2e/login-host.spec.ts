@@ -272,6 +272,55 @@ test('a reload while the sign-out waits still ends the server’s session, once'
   expect(server.asked.filter((a) => a.endsWith('/end-session/'))).toHaveLength(1);
 });
 
+/** The app's entry script does not load the next `times` times. */
+async function loseEntry(context: BrowserContext, times: number): Promise<{ lost: number }> {
+  const seen = { lost: 0 };
+  await context.route(
+    (url) => seen.lost < times && /^\/assets\/index-[^/]+\.js$/.test(url.pathname),
+    (route) => {
+      seen.lost += 1;
+      return route.abort('connectionreset');
+    },
+  );
+  return seen;
+}
+
+test('a start file lost while a sign-out waits: the page starts again and still ends the server’s session, once', async ({ page, context }) => {
+  await stubOffMachine(context);
+  const server = await routeSignInServer(context);
+  server.session = true;
+  server.renewalHeld = new Promise(() => undefined);
+  await seedSignedIn(page, { refreshToken: 'rt-old', idToken: idToken(OLD) });
+  await page.goto('/profile');
+  await expect(page.getByText(ACCOUNT)).toBeVisible({ timeout: 15_000 });
+  await signOut(page);
+  await expect.poll(() => server.asked, { timeout: 15_000 }).toEqual([`POST ${NEW} /application/o/token/`]);
+  const seen = await loseEntry(context, 1);
+  await page.goto('/profile');
+  await expect(page.getByRole('heading', { name: 'You are signed out' })).toBeVisible({ timeout: 15_000 });
+  expect(seen.lost).toBe(1);
+  expect(server.session).toBe(false);
+  await page.goto('/profile');
+  await expect(page.getByRole('button', { name: 'Sign in' }).first()).toBeVisible({ timeout: 15_000 });
+  expect(server.asked.filter((a) => a.endsWith('/end-session/'))).toHaveLength(1);
+});
+
+test('a start file lost on the way back from the sign-in: the page starts again and signs in, with one exchange', async ({ page, context }) => {
+  await stubOffMachine(context);
+  const server = await routeSignInServer(context);
+  await page.addInitScript(() => localStorage.setItem('onboarding_complete', '1'));
+  await page.goto('/profile');
+  await page.getByRole('button', { name: 'Sign in' }).first().click();
+  await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible({ timeout: 15_000 });
+  const seen = await loseEntry(context, 1);
+  await page.getByRole('link', { name: 'Log in' }).click();
+  await expect.poll(() => tokenHolders(page).catch(() => []), { timeout: 20_000 }).toEqual([E2E_SUB]);
+  await page.goto('/profile');
+  await expect(page.getByText(ACCOUNT)).toBeVisible({ timeout: 15_000 });
+  expect(seen.lost).toBe(1);
+  expect(server.asked.filter((a) => a === `POST ${NEW} /application/o/token/`)).toHaveLength(1);
+});
+
 test('another person’s session answers Two-Factor: the app is theirs, and only their tokens are on the device', async ({ page, context }) => {
   await stubOffMachine(context);
   const server = await routeSignInServer(context);

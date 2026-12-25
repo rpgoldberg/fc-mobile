@@ -18,7 +18,8 @@ import { UpdatedNotice } from './pwa/UpdatedNotice';
 // wait for it. Dev fixture mode runs fully offline with no session at all.
 const OidcSession = lazy(() => import('./components/auth/OidcSession'));
 // LGMOB-2: the error-report sheet (src/report/ReportPrompt.tsx), a lazy chunk, only in a build with error reports.
-const ReportPrompt = lazy(() => import('./report/ReportPrompt'));
+// START-RETRY: optional, so when its file does not load the app goes on without it.
+const ReportPrompt = lazy(() => import('./report/ReportPrompt').catch(() => ({ default: () => null })));
 
 const ONBOARDING_KEY = 'onboarding_complete';
 

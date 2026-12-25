@@ -2,7 +2,7 @@ import { Component } from 'preact';
 import type { ComponentChildren } from 'preact';
 import { clearAllCaches, getCacheStats } from '../../storage/cacheManager';
 import { Style } from '../../styles/Style';
-import { captureFailure } from '../../report/capture';
+import { captureFailure, failedImport } from '../../report/capture';
 
 interface Props {
   children: ComponentChildren;
@@ -14,7 +14,12 @@ interface State {
   /** True once we've asked the user to confirm clearing with unsynced edits pending. */
   confirmingClear: boolean;
   pendingOpsCount: number;
+  /** True from Try Again until the page reloads, where a file of the app did not load. */
+  retrying?: boolean;
 }
+
+/** How long Try Again waits for the files before it reloads without them. */
+const RETRY_MS = 10_000;
 
 /**
  * Catches render errors and shows a user-friendly recovery screen.
@@ -33,8 +38,15 @@ export class ErrorBoundary extends Component<Props, State> {
     void captureFailure(error, 'render');
   }
 
-  private handleRetry = () => {
-    this.setState({ hasError: false, error: null });
+  private handleRetry = async () => {
+    if (!failedImport(this.state.error)) return this.setState({ hasError: false, error: null });
+    // START-RETRY: the browser keeps a module that did not load as failed, so only a new page asks for the file again.
+    // WebKit keeps it over a reload too, until a fetch has brought the file: first the ones the build names for this.
+    this.setState({ retrying: true });
+    const files = document.querySelector<HTMLScriptElement>('script[data-also]')?.dataset['also']?.split(' ') ?? [];
+    const signal = AbortSignal.timeout(RETRY_MS);
+    await Promise.allSettled(files.map(async (file) => (await fetch(file, { cache: 'reload', signal })).arrayBuffer()));
+    window.location.reload();
   };
 
   private handleClearAndReload = async () => {
@@ -108,6 +120,7 @@ export class ErrorBoundary extends Component<Props, State> {
                   <button
                     class="error-boundary__btn error-boundary__btn--primary"
                     type="button"
+                    disabled={this.state.retrying}
                     onClick={this.handleRetry}
                   >
                     Try Again

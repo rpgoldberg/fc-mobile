@@ -47,6 +47,42 @@
   letter-spacing: -0.01em;
   animation: pre-splash-name 1900ms ease-out 300ms both;
 }
+/* START-RETRY: the words after 10 s and the link after 45 s, by these delays alone, for a start in which no script came.
+   Not sooner: a press throws a slow download away. Once a file has failed public/start-again.js shows its own words and
+   the link at once (--now). They are over the figure, at the lower edge, clear of the safe areas, and go with the splash;
+   faded with it, they take no press. */
+.pre-splash__help {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 1rem max(1rem, env(safe-area-inset-right, 0px)) max(1rem, env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px));
+  background: #0a0a0a;
+  color: #f0f0f0;
+  font: 1rem/1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  text-align: center;
+}
+.pre-splash__help p { margin: 0 0 0.75rem; }
+.pre-splash__help [hidden] { display: none; }
+/* empty until a file has failed, but there from the start: a screen reader tells what comes into it */
+.pre-splash__help .pre-splash__status { visibility: visible; }
+.pre-splash__help .pre-splash__status:empty { margin: 0; }
+.pre-splash__again {
+  display: inline-block;
+  min-width: 10rem;
+  padding: 0.75rem 1.5rem;
+  border-radius: 0.75rem;
+  background: #0967d2;
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+}
+.pre-splash__again:focus-visible { outline: 3px solid #f0f0f0; outline-offset: 2px; }
+.pre-splash__help { visibility: hidden; animation: pre-splash-late 1ms 10s forwards; }
+.pre-splash__again { visibility: hidden; animation: pre-splash-late 1ms 45s forwards; }
+.pre-splash__help--now, .pre-splash__help--now .pre-splash__again { visibility: visible; animation: none; }
+.pre-splash--hidden .pre-splash__help, .pre-splash--hidden .pre-splash__again { visibility: hidden; animation: none; }
+@keyframes pre-splash-late {
+  to { visibility: visible; }
+}
 @keyframes pre-splash-grow {
   from { height: var(--pre-splash-start-height); }
 }

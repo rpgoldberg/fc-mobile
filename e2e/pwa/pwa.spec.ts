@@ -533,8 +533,12 @@ test('(d) the image sends CSP, HSTS, nosniff, Referrer-Policy and the cache poli
       ['/sw.js', {}, 200, 'no-cache'],
       ['/manifest.webmanifest', {}, 200, 'no-cache'],
       [asset as string, {}, 200, 'public, max-age=31536000, immutable'],
-      ['/api/x', {}, 404, null],
-      ['/figure/abc', {}, 404, null],
+      ['/start-again.js', {}, 200, 'no-cache'],
+      ['/start-repeated.txt', {}, 200, 'no-store'],
+      // a 404 is never kept: the file may be there a moment later (a roll)
+      ['/assets/no-such-file-00000000.js', {}, 404, 'no-store'],
+      ['/api/x', {}, 404, 'no-store'],
+      ['/figure/abc', {}, 404, 'no-store'],
     ];
     for (const [path, headers, status, cache] of cases) {
       const res = await request.get(`${web.url}${path}`, { headers });
@@ -546,6 +550,9 @@ test('(d) the image sends CSP, HSTS, nosniff, Referrer-Policy and the cache poli
       expect(h['referrer-policy'], path).toBe('strict-origin-when-cross-origin');
       expect(h['cache-control'] ?? null, path).toBe(cache);
     }
+    // any other refusal under /assets is neither kept for a year nor taken for a 404
+    const refused = await request.post(`${web.url}${asset as string}`);
+    expect([refused.status(), refused.headers()['cache-control'] ?? null, refused.headers()['content-security-policy']]).toEqual([405, null, csp]);
     expect((await request.get(`${web.url}/manifest.webmanifest`)).headers()['content-type']).toBe('application/manifest+json');
   } finally {
     web.stop();

@@ -7,6 +7,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { NGINX_CONF, devServerHeaders, previewHeaders } from './deploy/securityHeaders.ts';
 import { WEB_MANIFEST } from './deploy/webManifest.ts';
 import { appVersionDefine } from './deploy/appVersion.ts';
+import { startFiles } from './deploy/startFiles.ts';
 
 const nm = path.resolve(import.meta.dirname, 'node_modules');
 
@@ -60,6 +61,7 @@ export default defineConfig(({ mode }) => ({
     // and ensures transitive deps (fc-shared -> zustand -> react) resolve correctly.
     preact({ reactAliasesEnabled: false }),
     fixtureArtOnlyWhereFixturesRun(mode),
+    startFiles(),
     VitePWA({
       strategies: 'injectManifest',
       srcDir: 'src',
