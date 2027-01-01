@@ -157,6 +157,17 @@ describe('a corrected height taller than any place', () => {
     expect(describeViolator(packed.violators[0]!, [IKEA_KLINGSBO])).toMatch(/^too tall: .* mm, corrected; the most any place takes is /);
   });
 
+  it('a picture too wide for any place at a corrected height is said to be so at the corrected one, without the flag at the listed one', () => {
+    const { corrected, plain } = twins({ heightMm: 330, widthMm: 400, depthMm: 80 }, ProductKind.GOODS);
+    const said = (f: Figure) => {
+      const packed = packCabinets([measure(f, 2)], [IKEA_KLINGSBO]);
+      expect(packed.violators.map((v) => v.reason)).toEqual(['too-wide']);
+      return describeViolator(packed.violators[0]!, [IKEA_KLINGSBO]);
+    };
+    expect(said(plain)).toMatch(/^too wide: 660 mm in its picture at the listed height, labeled 400 mm; /);
+    expect(said(corrected)).toMatch(/^too wide: 660 mm in its picture at the corrected height, labeled 400 mm; /);
+  });
+
   it('only a listed one is held to the most a figure is taken for', () => {
     const { corrected, plain } = twins({ heightMm: 3000 });
     expect(measure(plain, 0.3).heightMm).toBe(MAX_PLAUSIBLE_HEIGHT_MM);

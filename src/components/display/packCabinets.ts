@@ -397,7 +397,7 @@ export function describeViolator(v: Violator, pattern: readonly CabinetProfile[]
       basis === 'labeled'
         ? ', labeled'
         : basis === 'picture'
-          ? ` in its picture at the listed height, labeled ${mm(item.figure.dimensions!.widthMm!)}`
+          ? ` in its picture at the ${correctedHeightMm(item.figure) === undefined ? 'listed' : 'corrected'} height, labeled ${mm(item.figure.dimensions!.widthMm!)}`
           : basis === 'photo'
             ? " from the photo's shape, no labeled width"
             : basis === 'length'
