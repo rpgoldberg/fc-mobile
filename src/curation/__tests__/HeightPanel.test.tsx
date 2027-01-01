@@ -1,6 +1,7 @@
 // The height panel over a real local store and a stand-in server: what the person reads at each answer, what is sent, and what the
 // store holds after.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useRef } from 'preact/hooks';
 import { act, fireEvent, screen, waitFor } from '@testing-library/preact';
 import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
@@ -26,9 +27,13 @@ const busy = () => withReason(new ConnectError('busy', Code.Unavailable), 'TOO_M
 const fail = (code: Code) => new ConnectError('x', code);
 
 const onClose = vi.fn();
-function Page({ noFit = false }: { noFit?: boolean }) {
+/** `still`: it hands on the figures it had first, as a page not drawn again yet. */
+function Page({ noFit = false, still = false }: { noFit?: boolean; still?: boolean }) {
   const right = useHeightRight();
-  const figures = useCollection({ sortBy: 'name', sortOrder: 'asc', status: 'all' }).data?.data ?? [];
+  const now = useCollection({ sortBy: 'name', sortOrder: 'asc', status: 'all' }).data?.data ?? [];
+  const first = useRef(now);
+  if (first.current.length === 0) first.current = now;
+  const figures = still ? first.current : now;
   return right.account === undefined || figures.length === 0 ? <p>no panel</p> : <HeightPanel key={HEAD} account={right.account} headId={HEAD} figures={figures} noFit={noFit} onClose={onClose} />;
 }
 
@@ -114,6 +119,12 @@ describe('opening', () => {
     act(() => setCaseSizes(() => ({ ...size!, heightMm: 240, word: 'corrected' })));
     expect(text()).toContain('corrected');
     await new Promise((res) => setTimeout(res, 30));
+    expect(r.clients.getProducts).toHaveBeenCalledTimes(1);
+  });
+
+  it('the same height was corrected elsewhere: the card is fetched, as the case has to draw it exactly now', async () => {
+    const r = await open(230, (x) => x.curation.elsewhere(230));
+    await waitFor(async () => expect((await cardNow(r)).heightCorrected).toBe(true));
     expect(r.clients.getProducts).toHaveBeenCalledTimes(1);
   });
 
@@ -389,6 +400,50 @@ describe('undo', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
+  it('says the height that stands now, so a change elsewhere before a late answer is not hidden', async () => {
+    const r = await open();
+    await save('200');
+    await says('Saved');
+    r.curation.plan('undoHeight', { after: lost() });
+    const send = r.curation.client.undoHeight;
+    let n = 0;
+    r.curation.client.undoHeight = ((...a: Parameters<typeof send>) => {
+      if (n++ === 1) r.curation.elsewhere(240);
+      return send(...a);
+    }) as never;
+    fireEvent.click(button('Undo'));
+    await says('Undone: now 240 mm');
+    expect(text()).toContain('On record 240 mm');
+  });
+
+  it('two taps are one undo', async () => {
+    const r = await open();
+    await save('200');
+    await says('Saved');
+    await save('210');
+    await says('Saved');
+    const tap = button('Undo');
+    // in one moment, before the panel is drawn again
+    act(() => {
+      tap.click();
+      tap.click();
+    });
+    await says('Undone');
+    expect([r.curation.count('undoHeight'), r.curation.stands.heightMm]).toEqual([1, 200]);
+  });
+
+  it('saved and undone at once, both answered without a card: the store ends with the height on record', async () => {
+    // the page is not drawn again between the two: the figure the panel was given is still the first one
+    const r = await open(230, (x) => void (x.curation.cards = false), <Page still />);
+    await save('200');
+    await says('Saved');
+    expect((await cardNow(r)).heightMm).toBe(200);
+    fireEvent.click(button('Undo'));
+    await says('Undone');
+    expect((await cardNow(r)).heightMm).toBe(230);
+    expect(r.clients.getProducts).toHaveBeenCalledTimes(2);
+  });
+
   it('busy: Undo sends the same request again', async () => {
     const r = await open();
     await save('200');
@@ -443,6 +498,17 @@ describe('the panel holds its figure by id', () => {
     go();
     await waitFor(async () => expect((await cardNow(r)).heightMm).toBe(200));
     await waitFor(() => expect(toasts.value.map((t) => t.message)).toEqual(['Made up: Saved']));
+  });
+
+  it('another account\'s store is the device\'s by the time the answer comes: the card does not go into it', async () => {
+    const r = await open();
+    await ready();
+    const put = vi.fn();
+    vi.spyOn(r.session.engine, 'write').mockImplementation((fn) => fn({ sub: 'user-b', putCorrectedCard: put } as never));
+    await save('200');
+    await says('Saved');
+    expect(put).not.toHaveBeenCalled();
+    expect((await cardNow(r)).heightMm).toBe(230);
   });
 
   it('another account by now: nothing is sent, and no card goes into its store', async () => {

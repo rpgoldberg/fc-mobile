@@ -38,6 +38,8 @@ export function useCaseSize(figureId: string): CaseSize | undefined {
   useEffect(() => {
     const l = () => redraw((n) => n + 1);
     listeners.add(l);
+    // set between the first draw and now: nobody has said so
+    l();
     return () => void listeners.delete(l);
   }, []);
   return sizes(figureId);

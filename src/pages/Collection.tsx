@@ -311,11 +311,21 @@ export function Collection() {
     setMeasured({ headId: figure._id, account: heightRight.account!, side });
   };
 
+  const rulerShown = heightRight.ruler && layout === 'case' && !fixtureMode;
+  // beside the ruler a narrow screen has no room for the whole title: the count then goes as a whole, never cut to another number
+  const title = rulerShown ? (
+    <span class="page-collection__title">
+      <span>Collection</span> <span>({total})</span>
+    </span>
+  ) : (
+    <span>Collection ({total})</span>
+  );
+
   // No Select until a selection can do something (BULK-1: move to a cabinet or shelf, change status, mark arrived).
   const headerActions = (
     <>
       <DisplayToggle
-        ruler={heightRight.ruler && layout === 'case' && !fixtureMode ? ruler : undefined}
+        ruler={rulerShown ? ruler : undefined}
         layout={layout}
         density={density}
         labels={labels}
@@ -373,7 +383,7 @@ export function Collection() {
 
   return (
     <div class={`page-collection cq-grid ${shownLayout === 'case' ? 'page-collection--case' : ''}`} data-density={density} ref={pageRef}>
-      <SlimHeader context={<span>Collection ({total})</span>} sign={<PictureLoadBolt />} actions={headerActions} />
+      <SlimHeader context={title} sign={<PictureLoadBolt />} actions={headerActions} />
       {!fixtureMode && outOfReach && <LastSyncedBadge timestamp={lastSynced} />}
       {/* LOADBAR-2: while the catalogue loads, a strip over the filter row says so */}
       <CatalogueLoadStrip>
@@ -583,6 +593,23 @@ const styles = `
   .page-collection__grid-col {
     flex: 1;
     min-width: 0;
+  }
+
+  /* one line high: a count that does not fit beside the word wraps out of sight */
+  .page-collection__title {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 0.3em;
+    min-width: 0;
+    height: 1.25em;
+    line-height: 1.25;
+    overflow: hidden;
+  }
+
+  .page-collection__title > :first-child {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   /* the height panel lies over the top of the case and takes no room of it */

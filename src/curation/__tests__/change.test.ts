@@ -36,6 +36,7 @@ describe('a change that is answered', () => {
     await sendChange(deps(fake), set(200));
     const out = await sendChange(deps(fake), { kind: 'undo', headId: HEAD, changeId: 'change-2', expectedState: 'state-2', requestId: 'r2' });
     expect(out).toMatchObject({ kind: 'done', record: { undoChangeId: '' } });
+    expect(fake.calls.at(-1)).toEqual({ method: 'undoHeight', request: { headId: HEAD, changeId: 'change-2', expectedState: 'state-2', requestId: 'r2' }, timeoutMs: CHANGE_TIMEOUT_MS });
     expect(out.kind === 'done' && out.record.heightMm).toBeUndefined();
   });
 });
@@ -45,6 +46,7 @@ describe('an answer that is lost', () => {
     ['the network', lost],
     ['the time limit', () => fail(Code.DeadlineExceeded)],
     ['the server', () => fail(Code.Unavailable)],
+    ['the call was cancelled', () => fail(Code.Canceled)],
     ['a cut connection', () => new DOMException('timed out', 'TimeoutError')],
   ])('%s: after the write: sent once more with the same request id, and it is one change', async (_name, err) => {
     const fake = new FakeCuration();

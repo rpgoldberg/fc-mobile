@@ -34,7 +34,8 @@ const NO_RIGHT = 'You can no longer correct heights.';
 function wordsFor(out: Outcome, wish: Wish): { text: string; check?: true } {
   switch (out.kind) {
     case 'done':
-      if (wish.kind === 'undo') return { text: 'Undone' };
+      // what an undo gives back is not known here, nor whether it was changed again since: the height that stands says both
+      if (wish.kind === 'undo') return { text: `Undone: now ${mm(out.record.heightMm)}` };
       return { text: out.record.heightMm === wish.heightMm ? 'Saved' : `Saved, then changed elsewhere: now ${mm(out.record.heightMm)}` };
     case 'busy':
       return { text: 'Busy, try again' };
@@ -88,8 +89,11 @@ export function HeightPanel({ account, headId: tapped, figures, noFit, onClose }
     await keep(card);
     return card;
   };
-  /** Show what stands on record, and have the store hold the card of it: the one given, else a fetched one where the two differ. */
-  const adopt = async (next: HeightRecord, card?: ProductCard): Promise<boolean> => {
+  /**
+   * Show what stands on record, and have the store hold the card of it: the one given, else a fetched one. As the panel opens it is
+   * fetched only where the record and the figure differ; later the figure may be one not drawn again yet, and proves nothing.
+   */
+  const adopt = async (next: HeightRecord, { card, opening = false }: { card?: ProductCard; opening?: boolean } = {}): Promise<boolean> => {
     headId.current = next.headId;
     setRecord(next);
     setTyped(next.heightMm === undefined ? '' : String(next.heightMm));
@@ -97,7 +101,7 @@ export function HeightPanel({ account, headId: tapped, figures, noFit, onClose }
     const same = held?.dimensions?.heightMm === next.heightMm && (held?.local.heightCorrected === true) === (next.origin === HeightOrigin.CORRECTED);
     try {
       if (card !== undefined) await keep(card);
-      else if (!same) await fetchCard();
+      else if (!opening || !same) await fetchCard();
       return true;
     } catch {
       return false;
@@ -118,7 +122,7 @@ export function HeightPanel({ account, headId: tapped, figures, noFit, onClose }
   };
   const leave = (text: string) => {
     showToast(text, 'error');
-    dropHeightRight();
+    dropHeightRight(account);
     return { text: '' };
   };
 
@@ -126,7 +130,7 @@ export function HeightPanel({ account, headId: tapped, figures, noFit, onClose }
     run(async () => {
       try {
         const now = await readHeight(client, headId.current);
-        await adopt(now);
+        await adopt(now, { opening: record === null });
         return { text: after(now) };
       } catch (err) {
         return ConnectError.from(err).code === Code.PermissionDenied ? leave(NO_RIGHT) : { text: failed, check: true };
@@ -152,7 +156,7 @@ export function HeightPanel({ account, headId: tapped, figures, noFit, onClose }
       if (out.kind === 'denied') return leave(words.text);
       if (out.kind === 'busy') waiting.current = wish;
       if ('record' in out && out.record !== undefined) {
-        const kept = await adopt(out.record, out.kind === 'done' ? out.card : undefined);
+        const kept = await adopt(out.record, out.kind === 'done' ? { card: out.card } : {});
         if (!kept) return { ...words, text: `${words.text}. Pull the page down to see it in the case.` };
       }
       return words;

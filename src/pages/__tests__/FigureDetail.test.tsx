@@ -74,6 +74,9 @@ describe('FigureDetail page', () => {
     it('without a correction the page lists what the card says, as before', async () => {
       expect(await line({}, false)).toBe('H: 180mm / W: 6mm / D: 90mm');
     });
+    it('without a correction even one the case drops as tiny stays listed', async () => {
+      expect(await line({ size: { heightMm: 180, widthMm: 2, depthMm: 90 } }, false)).toBe('H: 180mm / W: 2mm / D: 90mm');
+    });
     it('goods keep theirs, corrected or not', async () => {
       expect(await line({ kind: ProductKind.GOODS }, true)).toBe('H: 180mm / W: 6mm / D: 90mm');
     });

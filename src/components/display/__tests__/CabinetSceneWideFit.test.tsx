@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/preact';
 import type { Figure } from '@figurecollecting/fc-shared';
 import { CabinetScene } from '../CabinetScene';
 import { DEFAULT_CASE_PREFS } from '../casePrefs';
+import { useCaseSize, type CaseSize } from '../caseSizes';
 import type { FigureImageRef } from '../figureArt';
 import type { AlphaMargins, AlphaMask } from '../alphaMargin';
 import { REVEAL_MAX_MS } from '../layoutBasis';
@@ -159,6 +160,29 @@ const opaque = (b: HTMLElement, m: Margins): Box => {
 /** Where each figure stands: the middle of its place, and its shelf. */
 const standing = (root: ParentNode) =>
   Object.fromEntries(buttons(root).map((b) => [b.dataset.figureId!, `${centre(tapBox(b)).toFixed(1)} on ${tapBox(b).surface.toFixed(1)}`]));
+
+describe('CabinetScene: what it says of its figures to the height panel (caseSizes.ts)', () => {
+  it('a height is tried as a corrected one: drawn exactly, where a listed one would give way to the picture', async () => {
+    let size: CaseSize | undefined;
+    const Probe = () => {
+      size = useCaseSize(WIDE._id);
+      return null;
+    };
+    const figures = FIGURES.map((f) => (f === WIDE ? { ...f, dimensions: { heightMm: 300, widthMm: 100, depthMm: 80 } } : f));
+    pictures.margins.set(maskOf(WIDE), FILLS);
+    render(
+      <>
+        <CabinetScene {...props({ figures, imageFor: listOf({ [WIDE._id]: [3200, 800] }), imagesComplete: true })} />
+        <Probe />
+      </>,
+    );
+    await wait(REVEAL_MAX_MS);
+    // listed 300 mm, a 4:1 picture of 1200 mm beside a 100 mm width: drawn to the width
+    expect(size).toMatchObject({ heightMm: 25, word: 'picture limits it' });
+    // corrected to 300 mm it is 1200 mm wide, and no shelf takes it; at 50 mm it is 200 mm wide
+    expect([size!.fitsAt(300), size!.fitsAt(50)]).toEqual([false, true]);
+  });
+});
 
 describe('CabinetScene: a picture wider than its place is drawn smaller inside it', () => {
   it('a 4:1 picture in a 0.75 place is drawn, no wider than the place, in its own proportions; no figure moves', async () => {

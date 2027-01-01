@@ -55,7 +55,7 @@ describe('OIDC sign-in', () => {
     expect(local.engine).toBe((fake.sync as { engine: unknown }).engine);
     expect(local.status).toBe(session.status);
     expect(local.sub()).toBe('user-a');
-    expect(Object.keys(local.clients).sort()).toEqual(['catalog', 'compare', 'import']);
+    expect(Object.keys(local.clients).sort()).toEqual(['catalog', 'compare', 'curation', 'import']);
     await local.signIn('/x');
     expect(session.signIn).toHaveBeenCalledWith('/x');
     await local.signOut();

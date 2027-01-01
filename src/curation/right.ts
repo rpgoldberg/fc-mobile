@@ -10,9 +10,9 @@ import { READ_TIMEOUT_MS } from './change';
 /** The account last asked for, and its answer. */
 const asked = signal<{ account: string; can: boolean } | null>(null);
 
-/** The right is gone (a call was refused): no ruler until the next start. */
-export function dropHeightRight(): void {
-  if (asked.peek() !== null) asked.value = { ...asked.peek()!, can: false };
+/** The right of `account` is gone (a call was refused): no ruler for it until the next start. */
+export function dropHeightRight(account: string): void {
+  if (asked.peek()?.account === account) asked.value = { account, can: false };
 }
 
 export function __resetHeightRight(): void {

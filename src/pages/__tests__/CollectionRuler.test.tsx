@@ -32,7 +32,7 @@ async function open({ can = true, size = { heightMm: 230, widthMm: 100, depthMm:
   r.curation.stands = { heightMm: 230, origin: HeightOrigin.LISTED };
   r.clients.getProducts.mockImplementation(async () => create(GetProductsResponseSchema, { products: [r.curation.card()] }));
   renderWithProviders(<Collection />, { initialPath: path });
-  await screen.findByText('Collection (2)');
+  await waitFor(() => expect(document.querySelector('.slim-header__context')?.textContent).toBe('Collection (2)'));
   return r;
 }
 async function measuring(more: Parameters<typeof open>[0] = {}): Promise<LocalRig> {
@@ -143,6 +143,38 @@ describe('the ruler on the collection page', () => {
     expect(panel()).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Case' }));
     await waitFor(() => expect(ruler()).toHaveAttribute('aria-pressed', 'false'));
+  });
+
+  it('a tap on another figure opens that one\'s panel', async () => {
+    const r = await measuring();
+    r.curation.head = headOf(1);
+    r.curation.title = 'Made up 1';
+    fireEvent.click(inCase(1)!);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Height of Made up 1' })).not.toBeNull());
+    expect(panel()).toBeNull();
+    await waitFor(() => expect(r.curation.calls.at(-1)).toMatchObject({ method: 'getHeight', request: { headId: headOf(1) } }));
+  });
+
+  it('the ruler on, then offline: a tap opens the viewer as ever', async () => {
+    const r = await measuring();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(panel()).toBeNull());
+    act(() => void window.dispatchEvent(new Event('offline')));
+    await waitFor(() => expect(ruler()).toBeNull());
+    fireEvent.click(inCase(0)!);
+    await waitFor(() => expect(viewer()).not.toBeNull());
+    expect(panel()).toBeNull();
+    expect(r.curation.count('getHeight')).toBe(1);
+  });
+
+  it('beside the ruler the title is two parts, so the count can go as a whole; without it, one text as before', async () => {
+    await open();
+    await waitFor(() => expect(ruler()).not.toBeNull());
+    const title = document.querySelector('.slim-header__context')!;
+    expect([...title.firstElementChild!.children].map((e) => e.textContent)).toEqual(['Collection', '(2)']);
+    fireEvent.click(screen.getByRole('button', { name: /^Tiles/ }));
+    await waitFor(() => expect(ruler()).toBeNull());
+    expect(title.innerHTML).toBe('<span>Collection (2)</span>');
   });
 
   it('offline: the ruler goes and the open panel stays; another account: both go', async () => {

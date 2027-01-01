@@ -92,10 +92,22 @@ describe('useHeightRight', () => {
   it('dropped: gone until the next start', async () => {
     const r = await start();
     await waitFor(() => expect(shown()).toBe('user-a'));
-    act(() => dropHeightRight());
+    // an answer for an account that was here before takes nothing from this one
+    act(() => dropHeightRight('user-b'));
+    await settle();
+    expect(shown()).toBe('user-a');
+    act(() => dropHeightRight('user-a'));
     await settle();
     expect([shown(), r.curation.count('getCapabilities')]).toEqual(['no', 1]);
     __resetHeightRight();
-    dropHeightRight();
+    dropHeightRight('user-a');
+  });
+
+  it.each(['reauth-required', 'reload-required', 'unconfirmed', 'offline', 'loading'] as const)('signed in no longer for sure (%s): no ruler, the account keeps the right', async (status) => {
+    const r = await start();
+    await waitFor(() => expect(shown()).toBe('user-a'));
+    act(() => void (r.status.value = status));
+    await waitFor(() => expect(shown()).toBe('no'));
+    expect(held).toBe('user-a');
   });
 });
