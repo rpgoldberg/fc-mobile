@@ -793,24 +793,32 @@ export class UserStore {
     return (await readTx(this.db, ['sync_meta'], (tx) => tx.objectStore('sync_meta').get(this.sub)))!;
   }
 
-  putProducts(cards: ProductCard[]): Promise<void> {
-    return this.putCards(cards, false);
+  /**
+   * Keep cards the catalogue answered. `askedAt`: the wall-clock ms the question was asked; a card putCorrectedCard kept since
+   * then stays. Left out (a card of any age, as one picked from a search), it replaces no card putCorrectedCard ever kept.
+   */
+  putProducts(cards: ProductCard[], askedAt = -Infinity): Promise<void> {
+    return this.putCards(cards, askedAt, false);
   }
 
   /**
    * Keep the card of one product that was asked for alone (after a corrected height). Its requested_as names only the id asked for,
    * so it takes over every name of the cards kept until now that share one with it, or a copy kept under another of the product's
-   * ids would lose its card. A card it takes over under another head (the product was merged away since) goes.
+   * ids would lose its card. A card it takes over under another head (the product was merged away since) goes. `askedAt` as in
+   * putProducts; left out, the card is the answer to the change itself and is kept whatever stands.
    */
-  putCorrectedCard(card: ProductCard): Promise<void> {
-    return this.putCards([card], true);
+  putCorrectedCard(card: ProductCard, askedAt = Infinity): Promise<void> {
+    return this.putCards([card], askedAt, true);
   }
 
-  private async putCards(given: ProductCard[], takeOver: boolean): Promise<void> {
+  private async putCards(answered: ProductCard[], askedAt: number, takeOver: boolean): Promise<void> {
     const fetchedAt = this.clock.wallMs();
     await runTx(this.db, ['products', 'sync_meta'], async (tx) => {
+      const meta = (await tx.objectStore('sync_meta').get(this.sub))!;
       const resolved = new Set<string>();
       const namesOf = (c: ProductCard): string[] => [c.headId, ...c.requestedAs.flatMap((r) => (r.ref.case === 'headId' ? [r.ref.value] : []))];
+      const late = (name: string) => name in (meta.corrected ?? {}) && askedAt <= meta.corrected![name]!;
+      const given = answered.filter((c) => !namesOf(c).some(late));
       let cards = given;
       if (takeOver) {
         const kept = await tx.objectStore('products').getAll(this.subRange());
@@ -829,16 +837,14 @@ export class UserStore {
       for (const card of cards) {
         const stamps = CARD_TEXTS.map((f) => card[f]?.asOf ?? '').filter(Boolean).sort();
         await tx.objectStore('products').put({ sub: this.sub, head_id: card.headId, card, card_schema: CARD_SCHEMA_VERSION, as_of: stamps.at(-1) ?? null, fetched_at: fetchedAt });
-        resolved.add(card.headId);
-        for (const r of card.requestedAs) if (r.ref.case === 'headId') resolved.add(r.ref.value);
+        for (const n of namesOf(card)) resolved.add(n);
       }
       // A head a card now answers for is no longer one the catalogue does not know.
-      const meta = (await tx.objectStore('sync_meta').get(this.sub))!;
       const held = meta.unresolved;
-      if (held !== undefined && [...resolved].some((h) => h in held)) {
-        meta.unresolved = Object.fromEntries(Object.entries(held).filter(([h]) => !resolved.has(h)));
-        await tx.objectStore('sync_meta').put(meta);
-      }
+      const known = held !== undefined && [...resolved].some((h) => h in held);
+      if (known) meta.unresolved = Object.fromEntries(Object.entries(held).filter(([h]) => !resolved.has(h)));
+      if (takeOver) meta.corrected = { ...meta.corrected, ...Object.fromEntries([...resolved].map((h) => [h, Math.min(askedAt, fetchedAt)])) };
+      if (known || takeOver) await tx.objectStore('sync_meta').put(meta);
     });
   }
 

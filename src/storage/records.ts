@@ -105,6 +105,11 @@ export interface SyncMeta {
    */
   unresolved?: Record<string, number>;
   /**
+   * The cards putCorrectedCard kept, under each name of the product: the wall-clock ms up to which an answer asked for is older
+   * than the card, and never replaces it (putCards). None on a meta stored before the field existed.
+   */
+  corrected?: Record<string, number>;
+  /**
    * SC-MOBILE-PREFS B2: the account's recent searches were erased here (a sign-out) while the cursor stayed past them, so
    * the next pull replays the whole feed (replaceReplica) to get the account's list back. Until then the list is unknown.
    */

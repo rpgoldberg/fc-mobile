@@ -78,15 +78,16 @@ export function HeightPanel({ account, headId: tapped, figures, noFit, onClose }
   const waiting = useRef<Wish | null>(null);
 
   /** Keep a card, unless another account's store is the device's by now. */
-  const keep = (card: ProductCard) =>
+  const keep = (card: ProductCard, askedAt?: number) =>
     session.engine.write(async (store) => {
-      if (store.sub === account) await store.putCorrectedCard(card);
+      if (store.sub === account) await store.putCorrectedCard(card, askedAt);
     });
   const fetchCard = async (): Promise<ProductCard> => {
+    const askedAt = Date.now();
     const refs = [{ ref: { case: 'headId' as const, value: headId.current } }];
     const card = (await session.clients.catalog.getProducts({ refs }, { timeoutMs: READ_TIMEOUT_MS })).products[0];
     if (card === undefined) throw new Error('no card in the answer');
-    await keep(card);
+    await keep(card, askedAt);
     return card;
   };
   /**

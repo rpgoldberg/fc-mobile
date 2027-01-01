@@ -848,8 +848,9 @@ export class SyncEngine {
       do {
         if (sent.size === MAX_PRODUCT_PAGES) throw new ProtocolError(`GetProducts still paging after ${MAX_PRODUCT_PAGES} pages`);
         sent.add(pageToken);
+        const askedAt = this.clock.wallMs();
         const page = await this.call((signal) => this.calls(store).catalog.getProducts({ refs, pageToken }, this.options(signal)));
-        await store.putProducts(page.products);
+        await store.putProducts(page.products, askedAt);
         if (page.products.length > 0) this.passChanged = true;
         for (const u of page.unresolved) if (u.ref.case === 'headId') answeredUnresolved.add(u.ref.value);
         pageToken = page.nextPageToken;
