@@ -102,10 +102,19 @@ export const SQUARE_PHOTO_TOLERANCE = 0.05;
  */
 export const CM_READ_BELOW_MM = 20;
 
+/**
+ * The height a person entered for this product (ProductCard.height_corrected, LocalMeta.heightCorrected), or undefined. It is drawn
+ * exactly: never read as centimetres, dropped as tiny, capped, or shrunk to what the picture allows, and no estimate.
+ */
+export function correctedHeightMm(figure: Figure): number | undefined {
+  const heightMm = figure.dimensions?.heightMm;
+  return (figure as { local?: { heightCorrected?: unknown } }).local?.heightCorrected === true && isPositiveFinite(heightMm) ? heightMm : undefined;
+}
+
 export interface ListedSize {
   /** The figure as the rest of the resolution reads it: tiny axes gone, a W and a longer L placed. The same object when neither applies. */
   figure: Figure;
-  /** Axes listed under TINY_AXIS_MM on a FIGURE, and what was listed. */
+  /** Axes listed under TINY_AXIS_MM on a FIGURE (beside a corrected height: under CM_READ_BELOW_MM), and what was listed. */
   dropped: readonly { axis: Axis; mm: number }[];
   /** Axes read as centimetres (the listing's every axis was under CM_READ_BELOW_MM), and what was listed in mm. */
   cm: readonly { axis: Axis; mm: number }[];
@@ -119,6 +128,8 @@ const AXIS_KEY = { height: 'heightMm', width: 'widthMm', depth: 'depthMm' } as c
 /**
  * SIZE-L2 (Ross, via the lead 10-21). What the listing says, before the height, width and depth are resolved:
  *   0. a FIGURE whose every listed axis is under CM_READ_BELOW_MM (and the largest at least TINY_AXIS_MM) is read as centimetres.
+ *      Beside a corrected height that question is gone (18 x 6 x 4 corrected to 180 no longer has every axis under it), so there a
+ *      width or depth under CM_READ_BELOW_MM, which may be mm or cm, counts as not listed and is estimated.
  *   1. otherwise the tiny-axis rule: on a FIGURE (a card whose kind is FIGURE; goods, media and a card that states none keep theirs) an axis
  *      under TINY_AXIS_MM is dropped, so it is estimated like a missing one.
  *   2. a listed W and a LONGER L (the spine keeps them as the width and the depth) with no listed H: the photo decides. A tall
@@ -137,7 +148,8 @@ export function readListedSize(figure: Figure, photoWidthPerMm?: number): Listed
   if ((figure as { local?: { productKind?: ProductKind } }).local?.productKind === ProductKind.FIGURE) {
     const listedAxes = AXES.filter((axis) => isPositiveFinite(d[AXIS_KEY[axis]]));
     const largest = Math.max(0, ...listedAxes.map((axis) => d[AXIS_KEY[axis]] as number));
-    if (listedAxes.length > 0 && largest >= TINY_AXIS_MM && listedAxes.every((axis) => (d[AXIS_KEY[axis]] as number) < CM_READ_BELOW_MM)) {
+    const corrected = correctedHeightMm(figure) !== undefined;
+    if (!corrected && listedAxes.length > 0 && largest >= TINY_AXIS_MM && listedAxes.every((axis) => (d[AXIS_KEY[axis]] as number) < CM_READ_BELOW_MM)) {
       for (const axis of listedAxes) {
         const v = d[AXIS_KEY[axis]] as number;
         dims[AXIS_KEY[axis]] = Number((v * 10).toFixed(6));
@@ -145,8 +157,9 @@ export function readListedSize(figure: Figure, photoWidthPerMm?: number): Listed
       }
     } else {
       for (const axis of AXES) {
+        if (corrected && axis === 'height') continue;
         const v = d[AXIS_KEY[axis]];
-        if (isPositiveFinite(v) && v < TINY_AXIS_MM) {
+        if (isPositiveFinite(v) && v < (corrected ? CM_READ_BELOW_MM : TINY_AXIS_MM)) {
           delete dims[AXIS_KEY[axis]];
           dropped.push({ axis, mm: v });
         }

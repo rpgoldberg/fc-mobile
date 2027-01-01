@@ -3,6 +3,7 @@
 // says what it rests on (data-size-estimated), the outline only draws when asked for.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/preact';
+import { ProductKind } from '@figurecollecting/fc-api-contract';
 import type { Figure } from '@figurecollecting/fc-shared';
 import { CabinetScene } from '../CabinetScene';
 import { DEFAULT_CASE_PREFS, type CasePrefs } from '../casePrefs';
@@ -30,6 +31,14 @@ describe('CabinetScene: which figures are sized from an estimate (SIZE-BASIS-1)'
   it('every figure says what is estimated of it: nothing, its width, its height, or both', () => {
     const { estimated } = scene();
     expect(estimated).toEqual({ listed: '', 'width-guessed': 'width', 'height-guessed': 'height', 'both-guessed': 'both', default: 'both' });
+  });
+
+  it('a corrected height is no estimate, whatever else is known of the figure; without the flag its width is one', () => {
+    const at = (heightCorrected: boolean) => fig(heightCorrected ? 'corrected' : 'listed-height', { dimensions: { heightMm: 180, widthMm: 6 }, local: { productKind: ProductKind.FIGURE, ...(heightCorrected ? { heightCorrected } : {}) } } as unknown as Partial<Figure>);
+    const plain = fig('width-guessed', { dimensions: { heightMm: 180 } });
+    const { container } = render(<CabinetScene figures={[at(true), at(false), plain]} onSelect={vi.fn()} prefs={DEFAULT_CASE_PREFS} />);
+    const said = Object.fromEntries([...container.querySelectorAll<HTMLElement>('button.cab-figure')].map((b) => [b.getAttribute('aria-label'), b.dataset.sizeEstimated]));
+    expect(said).toEqual({ corrected: '', 'listed-height': '', 'width-guessed': 'width' });
   });
 
   it('the outline is off to begin with, and on once the pref is on', () => {

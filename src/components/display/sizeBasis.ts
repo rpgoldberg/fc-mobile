@@ -2,20 +2,21 @@
 // draws a figure at, and what that size rests on, for the Info card, the case's optional outline and the View card's count.
 // Read off the packer's own resolution (sizeResolution.ts, as measureCaseFigure uses it), so the card never says a size is
 // measured when the case guessed it:
-//   height  the listing's, else (a width listed) the height at which the photo is that wide, else the scale's nominal one
+//   height  a person's correction (correctedHeightMm), else the listing's, else (a width listed) the height at which the photo is that wide, else the scale's nominal one
 //           (1600 mm / n), else the default
 //   (SIZE-L3: a lone listed length, no height and no width, is the figure's longest side: the height when the picture is tall,
 //   the width when it is wide, the other side from the picture's shape; the scale is ignored)
 //   width   the listing's, else the picture's shape: held to the labelled length, else to the scale's height, only when the
 //           height is itself an estimate (a labelled height stands: the picture is what it is)
 //   depth   the listing's, else Ross's ratio of the width
-// A figure is "sized from an estimate" when its height or its width is not the listing's. Its depth is not counted.
+// A figure is "sized from an estimate" when its height or its width is not the listing's. Its depth is not counted. One whose
+// height a person corrected is not: its size has been looked at, so it no longer asks for a look.
 import type { Figure } from '@figurecollecting/fc-shared';
 import { DEFAULT_FIGURE_HEIGHT_MM } from './packCabinets';
 import { photoFitNote, type PhotoFit } from './photoFit';
-import { MAX_PLAUSIBLE_HEIGHT_MM, readListedSize, resolveHeightMm, resolveLoneLength, resolveWidthCap, type WidthCapBasis } from './sizeResolution';
+import { MAX_PLAUSIBLE_HEIGHT_MM, correctedHeightMm, readListedSize, resolveHeightMm, resolveLoneLength, resolveWidthCap, type WidthCapBasis } from './sizeResolution';
 
-export type HeightBasis = 'labeled' | 'length' | 'photo' | 'scale' | 'default';
+export type HeightBasis = 'corrected' | 'labeled' | 'length' | 'photo' | 'scale' | 'default';
 
 export interface SizeBasis {
   /** The height the case draws the figure at, in whole mm (a scraper-corrupted one read as the most any figure is). */
@@ -26,7 +27,7 @@ export interface SizeBasis {
   widthCapMm?: number;
   widthCapOf?: WidthCapBasis;
   depthBasis: 'labeled' | 'width';
-  /** The height or the width is not the listing's. */
+  /** The height or the width is not the listing's, and the height is no correction. */
   estimated: boolean;
   /** FIT1: the photo is over 15 % off the listed width (the case's flag, when it has one). */
   photoFit?: PhotoFit;
@@ -55,26 +56,31 @@ export function describeSize(listing: Figure, photoFit?: PhotoFit, aspect?: numb
   // SIZE-L3: a lone length is the longest side; which one the picture says, or, without its shape, not guessed
   const lone = resolveLoneLength(figure, aspect);
   const loneUnplaced = !lone && !widthListed && !positive(d?.heightMm) && positive(d?.depthMm);
-  const heightBasis: HeightBasis = read.placed === 'standing'
+  const corrected = correctedHeightMm(listing);
+  const heightBasis: HeightBasis = corrected !== undefined ? 'corrected' : read.placed === 'standing'
     ? 'length'
     : lone
       ? (lone.longest === 'height' ? 'length' : 'photo')
       : droppedHeight && resolved?.source === 'scale-estimate'
         ? 'scale'
         : loneUnplaced || photoBasis ? 'photo' : resolved === null ? 'default' : resolved.source === 'labeled' ? 'labeled' : 'scale';
-  const heightMm = Math.min(lone?.heightMm ?? resolved?.heightMm ?? DEFAULT_FIGURE_HEIGHT_MM, MAX_PLAUSIBLE_HEIGHT_MM);
+  const heightMm = corrected ?? Math.min(lone?.heightMm ?? resolved?.heightMm ?? DEFAULT_FIGURE_HEIGHT_MM, MAX_PLAUSIBLE_HEIGHT_MM);
   const widthBasis: SizeBasis['widthBasis'] = read.placed === 'lying' ? 'length' : positive(d?.widthMm) ? 'labeled' : lone?.longest === 'width' ? 'length' : 'photo';
   const depthBasis = positive(d?.depthMm) && !lone && !loneUnplaced ? 'labeled' : 'width';
-  const cap = heightBasis !== 'labeled' && !lone && !loneUnplaced ? resolveWidthCap(figure) : null;
-  const estimated = heightBasis !== 'labeled' || widthBasis !== 'labeled' || read.cm.length > 0;
+  const cap = corrected === undefined && heightBasis !== 'labeled' && !lone && !loneUnplaced ? resolveWidthCap(figure) : null;
+  const estimated = corrected === undefined && (heightBasis !== 'labeled' || widthBasis !== 'labeled' || read.cm.length > 0);
 
   const allListed = heightBasis === 'labeled' && widthBasis === 'labeled' && depthBasis === 'labeled' && resolved!.heightMm <= MAX_PLAUSIBLE_HEIGHT_MM && read.cm.length === 0;
   let line: string;
   if (allListed) {
     line = `${mm(resolved!.heightMm)} × ${mm(d!.widthMm!)} × ${mm(d!.depthMm!)} mm · measured`;
+  } else if (corrected !== undefined && widthBasis === 'labeled' && depthBasis === 'labeled') {
+    line = `${mm(corrected)} × ${mm(d!.widthMm!)} × ${mm(d!.depthMm!)} mm · height corrected`;
   } else {
     const height =
-      loneUnplaced
+      corrected !== undefined
+        ? `${mm(corrected)} mm tall, corrected`
+        : loneUnplaced
         ? 'size from the listed length and the photo'
         : lone?.longest === 'height' || read.placed === 'standing'
           ? `${mm(heightMm)} mm tall · from the listed length`
@@ -108,7 +114,7 @@ export function describeSize(listing: Figure, photoFit?: PhotoFit, aspect?: numb
     const asCm = read.cm.length === 0 ? [] : [`listed in mm but read as cm (${read.cm.map((x) => `${x.mm} → ${mm(x.mm * 10)} mm`).join(', ')})`];
     line = [height, width, depth, ...ignored, ...asCm].filter((part): part is string => part !== null).join(' · ');
   }
-  if (photoFit) line = `${line} · ${photoFitNote(photoFit)}`;
+  if (photoFit) line = `${line} · ${photoFitNote(photoFit, corrected !== undefined)}`;
   return {
     heightMm: mm(heightMm),
     heightBasis,

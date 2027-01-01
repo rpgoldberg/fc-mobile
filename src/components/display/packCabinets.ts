@@ -20,7 +20,7 @@ import { TALL_ON_OPENED_TOPS, TALL_SHELF_REMOVAL_DEFAULT, baseDepth, type BaseDe
 import type { FigureDisplayMeta } from './displayMeta';
 import { drawnWidthMm, type PictureMargins } from './figureArt';
 import { drawnHeight, photoFitOf, type PhotoFit } from './photoFit';
-import { DEPTH_WIDTH_RATIO, MAX_PLAUSIBLE_HEIGHT_MM, readListedSize, resolveDepthMm, resolveHeightMm, resolveLoneLength, resolveWidthCap } from './sizeResolution';
+import { DEPTH_WIDTH_RATIO, MAX_PLAUSIBLE_HEIGHT_MM, correctedHeightMm, readListedSize, resolveDepthMm, resolveHeightMm, resolveLoneLength, resolveWidthCap } from './sizeResolution';
 
 /** Space left between neighbours on a surface. */
 export const FIGURE_GAP_MM = 10;
@@ -79,7 +79,9 @@ export function measureCaseFigure(listing: Figure, index: number, meta: FigureDi
   const lone = resolveLoneLength(figure, pictureWidth(1));
   // (a height read from a listed length, or from a listing read as centimetres, is an inference, not a measurement)
   const heightEstimated = resolved?.source !== 'labeled' || read.placed === 'standing' || read.cm.length > 0;
-  let heightMm = Math.min(resolved?.heightMm ?? DEFAULT_FIGURE_HEIGHT_MM, MAX_PLAUSIBLE_HEIGHT_MM);
+  // (a corrected height is the height drawn, to the millimetre: readListedSize, the cap here and drawnHeight leave it alone)
+  const corrected = correctedHeightMm(listing);
+  let heightMm = corrected ?? Math.min(resolved?.heightMm ?? DEFAULT_FIGURE_HEIGHT_MM, MAX_PLAUSIBLE_HEIGHT_MM);
   const labelledWidth = figure.dimensions?.widthMm;
   const hasLabelledWidth = positive(labelledWidth);
   // CASE-FB3b: a height only an estimate gives gives way to what the labels support of the width (a labeled length, else
@@ -99,7 +101,7 @@ export function measureCaseFigure(listing: Figure, index: number, meta: FigureDi
   let photoFit: PhotoFit | undefined;
   if (drawn && hasLabelledWidth) {
     const photoWidth = pictureWidth(heightMm);
-    const fit = drawnHeight({ heightMm, heightEstimated, photoWidthMm: photoWidth, widthMm: labelledWidth, depthMm: figure.dimensions?.depthMm });
+    const fit = drawnHeight({ heightMm, heightEstimated, heightCorrected: corrected !== undefined, photoWidthMm: photoWidth, widthMm: labelledWidth, depthMm: figure.dimensions?.depthMm });
     const flag = heightEstimated || !positive(photoWidth) ? undefined : photoFitOf(photoWidth, labelledWidth);
     photoFit = flag && fit.by === 'width' ? { ...flag, by: 'width' } : flag;
     heightMm = fit.heightMm;
@@ -386,7 +388,7 @@ export function describeViolator(v: Violator, pattern: readonly CabinetProfile[]
   // each measure fits some place but no place takes them all: the closest place says how far over
   const limit = (most: string): string => (combined ? `no place takes all of it, the closest takes ${mm(limitMm)}` : `${most} ${mm(limitMm)}`);
   if (reason === 'too-tall') {
-    const how = !item.heightEstimated ? ', labeled' : item.figure.scale ? ` estimated from its ${item.figure.scale} scale` : ', the default (no size known)';
+    const how = correctedHeightMm(item.figure) !== undefined ? ', corrected' : !item.heightEstimated ? ', labeled' : item.figure.scale ? ` estimated from its ${item.figure.scale} scale` : ', the default (no size known)';
     return `too tall: ${mm(item.heightMm)}${how}; ${limit('the most any place takes is')}`;
   }
   if (reason === 'too-wide') {

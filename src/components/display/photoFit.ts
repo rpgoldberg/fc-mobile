@@ -31,9 +31,10 @@ const positive = (v: number | undefined): v is number => v !== undefined && v > 
  * The height a figure with a listed width is drawn at, and which measure decided it. `photoWidthMm`: how wide its photo's figure is
  * at `heightMm`. A listed height stands, unless the photo is over PHOTO_OTHER_LIMIT times the footprint's diagonal (no depth
  * listed: DEPTH_WIDTH_RATIO of the width); then, and wherever the height is only an estimate and the photo is wider than
- * listed, the height follows the width down. It is never more than `heightMm`.
+ * listed, the height follows the width down. It is never more than `heightMm`. A corrected height always stands.
  */
-export function drawnHeight(f: { heightMm: number; heightEstimated: boolean; photoWidthMm: number; widthMm: number; depthMm?: number }): { heightMm: number; by: 'height' | 'width' } {
+export function drawnHeight(f: { heightMm: number; heightEstimated: boolean; heightCorrected?: boolean; photoWidthMm: number; widthMm: number; depthMm?: number }): { heightMm: number; by: 'height' | 'width' } {
+  if (f.heightCorrected === true) return { heightMm: f.heightMm, by: 'height' };
   const depthMm = positive(f.depthMm) ? f.depthMm : DEPTH_WIDTH_RATIO * f.widthMm;
   const widest = f.heightEstimated ? f.widthMm : PHOTO_OTHER_LIMIT * Math.hypot(f.widthMm, depthMm);
   return f.photoWidthMm > widest ? { heightMm: (f.heightMm * f.widthMm) / f.photoWidthMm, by: 'width' } : { heightMm: f.heightMm, by: 'height' };
@@ -46,9 +47,9 @@ export function photoFitOf(photoWidthMm: number, listedWidthMm: number): PhotoFi
   return { dir: diff > 0 ? 'wider' : 'narrower', pct: Math.round(Math.abs(diff) * 100) };
 }
 
-/** What the Info card's Size row says of it. */
-export const photoFitNote = (fit: PhotoFit): string =>
-  fit.by === 'width' ? 'the picture probably does not show the whole figure alone: drawn to the listed width' : `photo ${fit.pct} % ${fit.dir} than listed: drawn at the listed height`;
+/** What the Info card's Size row says of it; `corrected`: the height is a person's correction, not the listing's. */
+export const photoFitNote = (fit: PhotoFit, corrected = false): string =>
+  fit.by === 'width' ? 'the picture probably does not show the whole figure alone: drawn to the listed width' : `photo ${fit.pct} % ${fit.dir} than listed: drawn at the ${corrected ? 'corrected' : 'listed'} height`;
 
 // The flags of the figures the case draws now, by figure id: CabinetScene sets them, the Info card reads them. A plain store with
 // a hook, not a signal: importing @preact/signals installs its re-render skipping into everything that imports it, and the

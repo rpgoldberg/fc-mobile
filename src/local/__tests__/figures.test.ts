@@ -68,6 +68,20 @@ describe('buildFigures', () => {
     expect(f!.local.copies.map((c) => c.occ_id)).toEqual([O[0]]);
   });
 
+  it('a corrected height is marked on the local meta, and only a real one: no height, a broken one or false leaves the key off', () => {
+    const marked = (over: Parameters<typeof card>[1]) => {
+      const inp = inputs(copy(O[0], H[0], 'owned'), [product(card(H[0], over))]);
+      const [listed] = buildFigures(inp);
+      expect(figureOf(inp, H[0])!.local.heightCorrected).toBe(listed!.local.heightCorrected);
+      return 'heightCorrected' in listed!.local ? listed!.local.heightCorrected : 'no key';
+    };
+    expect(marked({ heightMm: 330, heightCorrected: true })).toBe(true);
+    expect(marked({ heightMm: 330 })).toBe('no key');
+    expect(marked({ heightMm: 330, heightCorrected: false })).toBe('no key');
+    expect(marked({ heightMm: undefined, widthMm: 60, heightCorrected: true })).toBe('no key');
+    for (const broken of [0, -5, NaN, Infinity]) expect(marked({ heightMm: broken, heightCorrected: true }), String(broken)).toBe('no key');
+  });
+
   it('FIGURES-ONLY-1: carries the card\'s product kind on the local meta, and leaves it off when the card states none', () => {
     const facets = [...copy(O[0], H[0], 'owned'), ...copy(O[1], H[1], 'owned'), ...copy(O[2], H[2], 'owned')];
     const [towel, figure, video] = buildFigures(

@@ -69,6 +69,7 @@ import {
 } from './caseCull';
 import { clearInset, drawableArt, drawnWidthMm, figureArt, pictureBox, pictureOffsetMm, type FigureArt, type FigureImageRef, type PictureMargins } from './figureArt';
 import { wallPatternProfiles, type CasePrefs } from './casePrefs';
+import { correctedHeightMm } from './sizeResolution';
 import { arrangeOrder } from './caseArrangement';
 import { wallStyle } from './wallColour';
 import { REPACK_ON_FILTER } from './caseInterim';
@@ -615,6 +616,7 @@ function pictureMargins(art: FigureArt, alpha: ReadonlyMap<string, AlphaMargins>
 
 /** SIZE-BASIS-1: which of a packed figure's height and width is an estimate (sizeBasis.ts says the same of a figure): '' when neither. */
 function sizeEstimated(item: CaseFigure): '' | 'height' | 'width' | 'both' {
+  if (correctedHeightMm(item.figure) !== undefined) return '';
   // (a picture wider than the label at the listed height is no estimate: height and width are listed)
   const width = !['labeled', 'picture'].includes(item.widthBasis ?? 'labeled');
   return item.heightEstimated ? (width ? 'both' : 'height') : width ? 'width' : '';

@@ -59,6 +59,8 @@ export interface LocalMeta {
    * case reads as a figure. Not Figure.category: the Category=Prepainted default chip filters on that one.
    */
   productKind?: ProductKind;
+  /** The card's height is one a person entered (ProductCard.height_corrected): the case draws exactly it (correctedHeightMm). */
+  heightCorrected?: true;
   /**
    * HL-APP: the card's lowest price, catalogue data; absent when the card has none or a malformed one. It may be past its
    * freshUntil: a screen takes it through usePricesShown or shownHeadline (src/hooks/usePriceClock.ts).
@@ -236,6 +238,8 @@ function toFigure(m: Model, d: string, kind: OccurrenceStatus, copies: CopyView[
   if (label !== undefined) figure.local.label = label;
   if (card === undefined && isPlaceholderHead(d)) figure.local.queued = true;
   if (card?.kind !== undefined) figure.local.productKind = card.kind;
+  // (only with a height to draw: the flag alone, or beside a broken number, says nothing)
+  if (card?.heightCorrected === true && card.heightMm !== undefined && Number.isFinite(card.heightMm) && card.heightMm > 0) figure.local.heightCorrected = true;
   const price = readHeadline(card?.priceHeadline);
   if (price !== undefined) figure.local.price = price;
   if (COLLECTION_STATUSES.has(kind)) figure.collectionStatus = kind as CollectionStatus;
