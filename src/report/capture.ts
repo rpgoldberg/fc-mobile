@@ -10,7 +10,7 @@
 // This module is light (it is in the app's start): it takes the page's state at the failure, and the report is built
 // and kept by the lazy keep.ts. None of it runs in a build without VITE_ERROR_REPORTS: no listener, no interceptor,
 // no draft, and keep.ts is never loaded.
-import type { Interceptor } from '@connectrpc/connect';
+import { Code, ConnectError, type Interceptor } from '@connectrpc/connect';
 import { errorReportsEnabled } from '../config/features';
 import type { LocalDb } from '../storage/localDb';
 import { classify } from '../sync/classify';
@@ -25,6 +25,12 @@ export type CaptureKind = 'window' | 'rejection' | 'render' | 'sync' | 'rpc';
 export const REPORT_DAILY_CAP = 20;
 /** ReportService's full name (the contract's ReportService.typeName; capture.test pins them equal). */
 export const REPORT_SERVICE = 'coordinator.v1.ReportService';
+/**
+ * CurationService's full name, and the answers of it that are no fault: nobody is asked to report that they may not correct a
+ * height, that a product is gone, or that the server does not have the service yet (asked at every start).
+ */
+export const CURATION_SERVICE = 'coordinator.v1.CurationService';
+const CURATION_ANSWERS: ReadonlySet<Code> = new Set([Code.PermissionDenied, Code.NotFound, Code.Unimplemented]);
 const DAY_KEY = 'fc-report-day';
 const DAY_MS = 86_400_000;
 
@@ -219,13 +225,14 @@ export function installWindowCapture(win: Window): () => void {
   };
 }
 
-/** Every failed coordinator call but a ReportService one, drafted as RPC, then rethrown unchanged. */
+/** Every failed coordinator call but a ReportService one and CurationService's plain answers, drafted as RPC, then rethrown unchanged. */
 export function reportInterceptor(): Interceptor {
   return (next) => async (req) => {
     try {
       return await next(req);
     } catch (err) {
-      if (req.service.typeName === REPORT_SERVICE) markReported(err);
+      const service = req.service.typeName;
+      if (service === REPORT_SERVICE || (service === CURATION_SERVICE && CURATION_ANSWERS.has(ConnectError.from(err).code))) markReported(err);
       else void captureFailure(err, 'rpc');
       throw err;
     }

@@ -14,6 +14,8 @@ interface DisplayToggleProps {
   onLayout: (layout: LayoutMode) => void;
   onDensity: (density: Density) => void;
   onLabels?: (labels: boolean) => void;
+  /** The height ruler, left of the rest: only for a person who may correct heights, in the case (curation/right.ts). */
+  ruler?: { on: boolean; onToggle: () => void };
 }
 
 const DENSITY_LABEL: Record<Density, string> = {
@@ -70,6 +72,7 @@ export function DisplayToggle({
   onLayout,
   onDensity,
   onLabels,
+  ruler,
 }: DisplayToggleProps) {
   const [menu, setMenu] = useState<'rows' | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -114,7 +117,22 @@ export function DisplayToggle({
   );
 
   return (
-    <div class="display-toggle" ref={root}>
+    <div class={`display-toggle ${ruler ? 'display-toggle--ruler' : ''}`} ref={root}>
+      {ruler && (
+        <button
+          class={`display-toggle__cycle ${ruler.on ? 'display-toggle__cycle--active' : ''}`}
+          type="button"
+          aria-pressed={ruler.on}
+          aria-label="Correct heights"
+          title="Correct heights: tap a figure"
+          onClick={() => { hapticLight(); ruler.onToggle(); }}
+        >
+          <svg {...ICON} width="18" height="18" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="5" y="1" width="6" height="14" rx="1" />
+            <path d="M5 4h2.5M5 6.7h3.5M5 9.3h2.5M5 12h3.5" />
+          </svg>
+        </button>
+      )}
       <div class="display-toggle__group" role="group" aria-label="Display mode">
         {modeButton('case', 'Case', <CaseIcon />)}
         {modeButton('rows', `Tiles, ${DENSITY_LABEL[density]}`, <TilesIcon density={density} />)}
@@ -210,6 +228,27 @@ export function DisplayToggle({
         .display-toggle__cycle--active {
           background: var(--surface-tertiary);
           color: var(--brand-400);
+        }
+
+        /* with the ruler every button of the row takes a 44 px touch; without it nothing changes */
+        .display-toggle--ruler,
+        .display-toggle--ruler .display-toggle__group {
+          gap: 0;
+          padding: 0;
+        }
+
+        .display-toggle--ruler .display-toggle__btn,
+        .display-toggle--ruler .display-toggle__cycle {
+          flex: none;
+          width: 44px;
+          height: 44px;
+        }
+
+        .display-toggle--ruler + .header-add {
+          width: 44px;
+          height: 44px;
+          border: 6px solid transparent;
+          background-clip: padding-box;
         }
 
         .display-toggle__menu {

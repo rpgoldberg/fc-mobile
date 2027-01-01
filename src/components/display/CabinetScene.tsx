@@ -78,6 +78,7 @@ import { onImageKept } from '../../media/keptImages';
 import { useLayoutBasis } from './layoutBasis';
 import { goToFigure, type GoToScene } from './caseGoTo';
 import { setPhotoFits } from './photoFit';
+import { setCaseSizes, sizeWord } from './caseSizes';
 import { UNZOOMED, ZOOM_DOUBLE_TAP, glideZoom, isZoomed, panZoom, pinchZoom, settleZoom, toPicture, wheelZoom, zoomAt, zoomTransform, type Point, type Zoom } from './caseZoom';
 import { JOG_MAX_X, LOOK_HOLD_MS, eyeSpace, offFront, poseOf, withPose, type Pose } from './casePose';
 import { cameraData, coneOf, useFreeCamera, type FreeScene } from './useFreeCamera';
@@ -1129,6 +1130,23 @@ export function CabinetScene({
     setPhotoFits(flagged);
     return () => setPhotoFits(new Map());
   }, [measured]);
+  // the height each figure is drawn at and why, and whether the wall would take it at another, for the height panel (caseSizes.ts)
+  useEffect(() => {
+    setCaseSizes((id) => {
+      const item = measured.find((m) => m.figure._id === id);
+      if (item === undefined || basis === null) return undefined;
+      const fitsAt = (heightMm: number) => {
+        const { meta, art, aspect } = basis.arts[item.index];
+        const f = item.figure as Figure & { local?: object };
+        const at = { ...f, dimensions: { ...f.dimensions, heightMm }, local: { ...f.local, heightCorrected: true } } as Figure;
+        const drawn = art.alphaUrl ? pictureMargins(art, basis.alpha) : null;
+        const sized = measureCaseFigure(at, item.index, { ...meta, aspect }, drawn ?? undefined);
+        return packCabinets([sized], pattern, ceilingMm).violators.length === 0;
+      };
+      return { heightMm: item.heightMm, word: sizeWord(item), fitsAt };
+    });
+    return () => setCaseSizes(null);
+  }, [measured, basis, pattern, ceilingMm]);
 
   /**
    * What a figure draws: its picture as it stands now, whatever it was packed by. A picture that arrived after the layout

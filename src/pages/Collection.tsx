@@ -16,6 +16,8 @@ import { useCasePrefs } from '../components/display/useCasePrefs';
 import { JustifiedRows } from '../components/display/JustifiedRows';
 import { BrandWatermark } from '../components/brand/BrandWatermark';
 import { DisplayToggle } from '../components/display/DisplayToggle';
+import { HeightPanel } from '../curation/HeightPanel';
+import { useHeightRight } from '../curation/right';
 import { imageRefFromProductImage } from '../components/display/figureArt';
 import { FigureViewer } from '../components/display/FigureViewer';
 import { DetailPane } from '../components/display/DetailPane';
@@ -277,10 +279,36 @@ export function Collection() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoading, visible, figures, filters]);
 
+  // the height ruler, for a person who may correct heights, in the case: on, a tap on a figure opens the height panel instead
+  // of the viewer. The panel holds its figure by id, and goes with the ruler, the case or the account it was opened for; not with
+  // the connection, as it has to say what became of a save
+  const heightRight = useHeightRight();
+  const [rulerOn, setRulerOn] = useState(false);
+  const [measured, setMeasured] = useState<{ headId: string; account: string } | null>(null);
+  useEffect(() => {
+    if (layout === 'case' && heightRight.account !== undefined) return;
+    setRulerOn(false);
+    setMeasured(null);
+  }, [layout, heightRight.account]);
+  const measuredShown = layout === 'case' && measured !== null && measured.account === heightRight.account ? measured : null;
+  const measuredFigure = measuredShown && withImages.find((f) => f.local.heads.includes(measuredShown.headId));
+  const ruler = {
+    on: rulerOn,
+    onToggle: () => {
+      setRulerOn(!rulerOn);
+      setMeasured(null);
+    },
+  };
+  const tapInCase = (figure: Figure) => {
+    if (rulerOn && heightRight.ruler) setMeasured({ headId: figure._id, account: heightRight.account! });
+    else handleSelect(figure, visible.indexOf(figure));
+  };
+
   // No Select until a selection can do something (BULK-1: move to a cabinet or shelf, change status, mark arrived).
   const headerActions = (
     <>
       <DisplayToggle
+        ruler={heightRight.ruler && layout === 'case' && !fixtureMode ? ruler : undefined}
         layout={layout}
         density={density}
         labels={labels}
@@ -347,6 +375,18 @@ export function Collection() {
 
       <div class={`page-collection__body ${showDetailPane ? 'page-collection__body--split' : ''}`}>
         <div class="page-collection__grid-col" ref={caseColRef}>
+          {measuredShown && (
+            <div class="page-collection__measuring">
+              <HeightPanel
+                key={measuredShown.headId}
+                account={measuredShown.account}
+                headId={measuredShown.headId}
+                figures={withImages}
+                noFit={measuredFigure != null && unplaced.has(measuredFigure._id)}
+                onClose={() => setMeasured(null)}
+              />
+            </div>
+          )}
           <PullToRefresh onRefresh={handleRefresh}>
             {scoped.length === 0 ? (
               <p class="page-collection__empty">{emptyText}</p>
@@ -358,7 +398,7 @@ export function Collection() {
               <div class="page-collection__display page-collection__display--case">
                 <CabinetScene
                   figures={onShelves.shelved}
-                  onSelect={(figure) => handleSelect(figure, visible.indexOf(figure))}
+                  onSelect={tapInCase}
                   prefs={casePrefs}
                   labels={labels}
                   imageFor={fixtureMode ? getFixtureImageRef : keptImageFor}
@@ -536,6 +576,13 @@ const styles = `
   .page-collection__grid-col {
     flex: 1;
     min-width: 0;
+  }
+
+  /* the height panel lies over the top of the case and takes no room of it */
+  .page-collection__measuring {
+    position: relative;
+    z-index: 15;
+    height: 0;
   }
 
   .page-collection__body--split .page-collection__grid-col {

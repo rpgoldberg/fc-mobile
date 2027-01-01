@@ -793,10 +793,39 @@ export class UserStore {
     return (await readTx(this.db, ['sync_meta'], (tx) => tx.objectStore('sync_meta').get(this.sub)))!;
   }
 
-  async putProducts(cards: ProductCard[]): Promise<void> {
+  putProducts(cards: ProductCard[]): Promise<void> {
+    return this.putCards(cards, false);
+  }
+
+  /**
+   * Keep the card of one product that was asked for alone (after a corrected height). Its requested_as names only the id asked for,
+   * so it takes over every name of the cards kept until now that share one with it, or a copy kept under another of the product's
+   * ids would lose its card. A card it takes over under another head (the product was merged away since) goes.
+   */
+  putCorrectedCard(card: ProductCard): Promise<void> {
+    return this.putCards([card], true);
+  }
+
+  private async putCards(given: ProductCard[], takeOver: boolean): Promise<void> {
     const fetchedAt = this.clock.wallMs();
     await runTx(this.db, ['products', 'sync_meta'], async (tx) => {
       const resolved = new Set<string>();
+      const namesOf = (c: ProductCard): string[] => [c.headId, ...c.requestedAs.flatMap((r) => (r.ref.case === 'headId' ? [r.ref.value] : []))];
+      let cards = given;
+      if (takeOver) {
+        const kept = await tx.objectStore('products').getAll(this.subRange());
+        cards = [];
+        for (const card of given) {
+          const mine = new Set(namesOf(card));
+          const requestedAs = [...card.requestedAs];
+          for (const old of kept) {
+            if (![old.head_id, ...namesOf(old.card)].some((n) => mine.has(n))) continue;
+            for (const r of old.card.requestedAs) if (!requestedAs.some((have) => have.ref.case === r.ref.case && have.ref.value === r.ref.value)) requestedAs.push(r);
+            if (old.head_id !== card.headId) await tx.objectStore('products').delete([this.sub, old.head_id]);
+          }
+          cards.push({ ...card, requestedAs });
+        }
+      }
       for (const card of cards) {
         const stamps = CARD_TEXTS.map((f) => card[f]?.asOf ?? '').filter(Boolean).sort();
         await tx.objectStore('products').put({ sub: this.sub, head_id: card.headId, card, card_schema: CARD_SCHEMA_VERSION, as_of: stamps.at(-1) ?? null, fetched_at: fetchedAt });

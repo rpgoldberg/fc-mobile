@@ -29,6 +29,7 @@ import { PhotosChip } from '../components/display/PhotosChip';
 import { GoToIcon } from '../components/display/FigureDetailContent';
 import { GO_TO_FORMER, GO_TO_NOT_SHELVED, requestGoTo } from '../components/display/goToRequest';
 import { splitForShelves } from '../components/display/shelved';
+import { correctedHeightMm, readListedSize } from '../components/display/sizeResolution';
 import { HeadlinePrice } from '../components/display/HeadlinePrice';
 import { usePriceClock } from '../hooks/usePriceClock';
 import { shownHeadline } from '../prices/headline';
@@ -188,7 +189,8 @@ export function FigureDetail() {
   const moveTargets: MoveTarget[] = collections
     .filter((c) => c.kind !== 'former' && !(c.coll_id === 'default' && c.kind === movingKind))
     .map((c) => ({ ref: c.ref, label: c.coll_id === 'default' ? (c.name ?? TAB_LABEL[c.kind]) : `${TAB_LABEL[c.kind]}: ${c.name}` }));
-  const dims = figure.dimensions;
+  // beside a corrected height, a width or depth the case counts as not listed (too small to be real) is not listed here either
+  const dims = correctedHeightMm(figure) === undefined ? figure.dimensions : readListedSize(figure).figure.dimensions;
   const dimensionParts = [
     dims?.heightMm ? `H: ${dims.heightMm}mm` : undefined,
     dims?.widthMm ? `W: ${dims.widthMm}mm` : undefined,

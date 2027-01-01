@@ -55,6 +55,30 @@ describe('FigureDetail page', () => {
     expect(document.querySelector('.figure-detail__plate')).toHaveTextContent('Hatsune Miku: Deep Sea Girl');
   });
 
+  describe('a width or depth too small to be real', () => {
+    const size = { heightMm: 180, widthMm: 6, depthMm: 90 };
+    const line = async (more: Partial<SeedFigure>, corrected: boolean) => {
+      const r = await localRig();
+      await seedFigures(r, [{ ...MIKU, size, kind: ProductKind.FIGURE, ...more }]);
+      if (corrected) {
+        const kept = (await r.store.getProduct(headOf(0)))!.card;
+        await r.engine.write((store) => store.putCorrectedCard({ ...kept, heightCorrected: true }));
+      }
+      renderWithProviders(<FigureDetail />, { initialPath: `/figure/${headOf(0)}` });
+      await screen.findByRole('heading', { level: 1 });
+      return (await screen.findByText(/^(H|W|D): /)).textContent;
+    };
+    it('beside a corrected height it is left out, as the case leaves it out', async () => {
+      expect(await line({}, true)).toBe('H: 180mm / D: 90mm');
+    });
+    it('without a correction the page lists what the card says, as before', async () => {
+      expect(await line({}, false)).toBe('H: 180mm / W: 6mm / D: 90mm');
+    });
+    it('goods keep theirs, corrected or not', async () => {
+      expect(await line({ kind: ProductKind.GOODS }, true)).toBe('H: 180mm / W: 6mm / D: 90mm');
+    });
+  });
+
   it('GK2-IMPORT-2: a figure the catalogue has no product for shows its label and its copies, and says it is the user\'s own entry', async () => {
     const r = await open([{ title: '', label: { name: 'Yor Forger', maker: 'Atlas Studio', scale: '1/6', edition: 'Luxury ver' } }]);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Yor Forger (Luxury ver)');

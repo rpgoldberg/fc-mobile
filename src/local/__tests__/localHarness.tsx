@@ -12,6 +12,7 @@ import { makeTestQueryClient } from '../../test/testUtils';
 import { localSession, type LocalSession, type OnlineClients } from '../session';
 import { readAccountEpoch } from '../accountWrites';
 import { rig, type Rig } from '../../sync/__tests__/engineSupport';
+import { FakeCuration } from '../../curation/__tests__/fakeCuration';
 
 export interface LocalRig extends Rig {
   status: ReturnType<typeof signal<AuthStatus>>;
@@ -23,7 +24,9 @@ export interface LocalRig extends Rig {
     searchProducts: ReturnType<typeof vi.fn>;
     importMfcExport: ReturnType<typeof vi.fn>;
     importAs: string[];
+    curationAs: string[];
   };
+  curation: FakeCuration;
 }
 
 export async function localRig(opts: { status?: AuthStatus; publish?: boolean; deps?: Partial<SyncEngineDeps> } = {}): Promise<LocalRig> {
@@ -41,13 +44,22 @@ export async function localRig(opts: { status?: AuthStatus; publish?: boolean; d
     importMfcExport: vi.fn(async () => create(ImportMfcExportResponseSchema, {})),
     /** The account each import client was made for (ACCT-SWITCH). */
     importAs: [] as string[],
+    /** The account each height client was made for. */
+    curationAs: [] as string[],
   };
+  const curation = new FakeCuration();
+  // as for almost everybody: no right to correct heights
+  curation.can = false;
   const online: OnlineClients = {
     compare: { compare: clients.compare as never },
     catalog: { getProducts: clients.getProducts as never, getProductImages: clients.getProductImages as never, searchProducts: clients.searchProducts as never },
     import: (account) => {
       clients.importAs.push(account);
       return { importMfcExport: clients.importMfcExport as never };
+    },
+    curation: (account) => {
+      clients.curationAs.push(account);
+      return curation.client;
     },
   };
   const session: LocalSession = {
@@ -61,7 +73,7 @@ export async function localRig(opts: { status?: AuthStatus; publish?: boolean; d
     clients: online,
   };
   if (opts.publish !== false) localSession.value = session;
-  return { ...r, status, session, clients };
+  return { ...r, status, session, clients, curation };
 }
 
 export function queryWrapper(client = makeTestQueryClient()) {

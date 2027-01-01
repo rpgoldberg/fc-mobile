@@ -2,7 +2,7 @@
 // through the real transport and the engine: offline never drafts), M7 (no report of a report), M9 (capture never
 // throws into the app) and M11 (a build without the flag installs nothing).
 import { createClient } from '@connectrpc/connect';
-import { CompareService, ReportErrorClass, ReportKind, ReportRoute, ReportService, SyncService } from '@figurecollecting/fc-api-contract';
+import { CompareService, CurationService, ReportErrorClass, ReportKind, ReportRoute, ReportService, SyncService } from '@figurecollecting/fc-api-contract';
 import { render } from '@testing-library/preact';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
@@ -17,6 +17,7 @@ import {
   configureReportCapture,
   installWindowCapture,
   markReported,
+  CURATION_SERVICE,
   REPORT_DAILY_CAP,
   REPORT_DEFERRED_CAP,
   REPORT_SERVICE,
@@ -335,6 +336,37 @@ describe('M7 no report of a report', () => {
     await expect(client.submit({})).rejects.toThrow();
     await new Promise((res) => setTimeout(res, 20));
     expect(await listDrafts(db)).toEqual([]);
+  });
+
+  it.each([
+    ['permission_denied', 403],
+    ['not_found', 404],
+    ['unimplemented', 501],
+  ])('correcting heights: the answer %s is no fault and makes no draft, by whatever way it comes', async (code, status) => {
+    const client = createClient(CurationService, createCoordinatorTransport(async () => connectError(code, status)));
+    for (const call of [() => client.getCapabilities({}), () => client.getHeight({}), () => client.setHeight({}), () => client.undoHeight({})]) {
+      const err = await call().then(() => undefined, (e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      await captureFailure(err, 'rejection');
+    }
+    await new Promise((res) => setTimeout(res, 20));
+    expect(await listDrafts(db)).toEqual([]);
+  });
+
+  it('the same answers of another service still draft', async () => {
+    const client = createClient(CompareService, createCoordinatorTransport(async () => connectError('permission_denied', 403)));
+    await expect(client.compare({})).rejects.toThrow();
+    await vi.waitFor(async () => expect(await kinds()).toEqual([ReportKind.RPC]));
+  });
+
+  it('correcting heights: an internal error drafts, and the report holds no height, state or id of the change', async () => {
+    const client = createClient(CurationService, createCoordinatorTransport(async () => connectError('internal')));
+    const sent = { headId: 'b0000001-0000-4000-8000-000000000001', heightMm: 2317, expectedState: 'state-abc', requestId: 'c0000001-0000-4000-8000-000000000001' };
+    await expect(client.setHeight(sent)).rejects.toThrow();
+    await vi.waitFor(async () => expect(await kinds()).toEqual([ReportKind.RPC]));
+    const kept = JSON.stringify(await listDrafts(db));
+    for (const value of Object.values(sent)) expect(kept).not.toContain(String(value));
+    expect(CURATION_SERVICE).toBe(CurationService.typeName);
   });
 
   it('an error the sender marked makes no draft from any source', async () => {

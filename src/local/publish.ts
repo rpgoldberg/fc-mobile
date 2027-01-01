@@ -2,7 +2,7 @@
 // clients for the online-only calls (Compare, ImportService, GetProductImages), all over the
 // session's DPoP fetch. Making a client sends nothing.
 import { createClient } from '@connectrpc/connect';
-import { CatalogService, CompareService, ImportService } from '@figurecollecting/fc-api-contract';
+import { CatalogService, CompareService, CurationService, ImportService } from '@figurecollecting/fc-api-contract';
 import type { ReadonlySignal } from '@preact/signals';
 import { createCoordinatorTransport } from '../api/transport';
 import type { DpopFetch } from '../auth/dpopFetch';
@@ -21,6 +21,7 @@ export interface PublishableSession {
 
 export function publishLocalSession(session: PublishableSession, engine: SyncEngine): LocalSession {
   const transport = createCoordinatorTransport(session.fetch);
+  const asAccount = (account: string) => createCoordinatorTransport((input, init) => session.fetch(input, { ...init, account }));
   const local: LocalSession = {
     engine,
     status: session.status,
@@ -31,7 +32,8 @@ export function publishLocalSession(session: PublishableSession, engine: SyncEng
     clients: {
       compare: createClient(CompareService, transport),
       catalog: createClient(CatalogService, transport),
-      import: (account) => createClient(ImportService, createCoordinatorTransport((input, init) => session.fetch(input, { ...init, account }))),
+      import: (account) => createClient(ImportService, asAccount(account)),
+      curation: (account) => createClient(CurationService, asAccount(account)),
     },
   };
   localSession.value = local;

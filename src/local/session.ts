@@ -6,6 +6,7 @@ import { signal, type ReadonlySignal } from '@preact/signals';
 import type { Client } from '@connectrpc/connect';
 import type { CatalogService, CompareService, ImportService } from '@figurecollecting/fc-api-contract';
 import type { AuthStatus } from '../auth/statusGate';
+import type { CurationClient } from '../curation/change';
 import type { SyncEngine } from '../sync/engine';
 
 export interface OnlineClients {
@@ -13,6 +14,8 @@ export interface OnlineClients {
   catalog: Pick<Client<typeof CatalogService>, 'getProducts' | 'getProductImages' | 'searchProducts'>;
   /** ACCT-SWITCH: the import as one account only: it goes with that account's credentials, or is refused. */
   import: (account: string) => Pick<Client<typeof ImportService>, 'importMfcExport'>;
+  /** Correcting a height, as one account only, like the import: a change is never signed by whoever is signed in by then. */
+  curation: (account: string) => CurationClient;
 }
 
 export interface LocalSession {
