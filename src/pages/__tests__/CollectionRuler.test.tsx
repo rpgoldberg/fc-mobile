@@ -91,6 +91,21 @@ describe('the ruler on the collection page', () => {
     expect(viewer()).toBeNull();
   });
 
+  it.each([
+    [100, 'end'],
+    [700, 'start'],
+  ])('it opens on the other side of the case than the figure (at %i px of 800), so the change is seen', async (x, side) => {
+    const real = Element.prototype.getBoundingClientRect;
+    const rects = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.classList.contains('page-collection__grid-col')) return new DOMRect(0, 0, 800, 700);
+      if (this === inCase(0)) return new DOMRect(x, 100, 40, 100);
+      return real.call(this);
+    });
+    await measuring();
+    expect(panel()!.parentElement).toHaveAttribute('data-side', side);
+    rects.mockRestore();
+  });
+
   it('saved: the case draws the new height, the panel stays and its word changes; undone, all goes back', async () => {
     await measuring();
     fireEvent.input(screen.getByLabelText('Height in mm'), { target: { value: '150' } });

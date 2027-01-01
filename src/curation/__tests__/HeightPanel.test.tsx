@@ -212,6 +212,9 @@ describe('saving', () => {
     r.curation.plan('setHeight', { after: lost() }, { after: lost() });
     await save('200');
     await says('Not known whether it was saved');
+    // typing does not take that away: the height has to be read first
+    type('210');
+    await says('Not known whether it was saved');
     expect(button('Save').disabled).toBe(true);
     expect(r.curation.count('setHeight')).toBe(2);
     r.curation.plan('getHeight', { before: lost() });
@@ -251,6 +254,9 @@ describe('saving', () => {
     await says('Changed elsewhere: now 240 mm');
     expect([field().value, r.curation.count('setHeight')]).toEqual(['240', 1]);
     await waitFor(async () => expect((await cardNow(r)).heightMm).toBe(240));
+    // what was said of the last number goes with the next one typed
+    type('20');
+    expect(screen.getByRole('status')).toHaveTextContent(/^$/);
     await save('200');
     await says('Saved');
   });

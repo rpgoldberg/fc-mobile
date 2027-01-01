@@ -284,7 +284,7 @@ export function Collection() {
   // the connection, as it has to say what became of a save
   const heightRight = useHeightRight();
   const [rulerOn, setRulerOn] = useState(false);
-  const [measured, setMeasured] = useState<{ headId: string; account: string } | null>(null);
+  const [measured, setMeasured] = useState<{ headId: string; account: string; side: 'start' | 'end' } | null>(null);
   useEffect(() => {
     if (layout === 'case' && heightRight.account !== undefined) return;
     setRulerOn(false);
@@ -300,8 +300,15 @@ export function Collection() {
     },
   };
   const tapInCase = (figure: Figure) => {
-    if (rulerOn && heightRight.ruler) setMeasured({ headId: figure._id, account: heightRight.account! });
-    else handleSelect(figure, visible.indexOf(figure));
+    if (!rulerOn || !heightRight.ruler) return handleSelect(figure, visible.indexOf(figure));
+    // on the other side of the case than the figure, where there is room for both, so the change is seen
+    const middle = (el: Element | null | undefined) => {
+      const r = el?.getBoundingClientRect();
+      return r === undefined ? 0 : r.left + r.width / 2;
+    };
+    const col = caseColRef.current;
+    const side = middle(col?.querySelector(`button[data-figure-id="${CSS.escape(figure._id)}"]`)) < middle(col) ? 'end' : 'start';
+    setMeasured({ headId: figure._id, account: heightRight.account!, side });
   };
 
   // No Select until a selection can do something (BULK-1: move to a cabinet or shelf, change status, mark arrived).
@@ -376,7 +383,7 @@ export function Collection() {
       <div class={`page-collection__body ${showDetailPane ? 'page-collection__body--split' : ''}`}>
         <div class="page-collection__grid-col" ref={caseColRef}>
           {measuredShown && (
-            <div class="page-collection__measuring">
+            <div class="page-collection__measuring" data-side={measuredShown.side}>
               <HeightPanel
                 key={measuredShown.headId}
                 account={measuredShown.account}
@@ -583,6 +590,11 @@ const styles = `
     position: relative;
     z-index: 15;
     height: 0;
+  }
+
+  .page-collection__measuring[data-side='end'] > .height-panel {
+    left: auto;
+    right: var(--space-2);
   }
 
   .page-collection__body--split .page-collection__grid-col {

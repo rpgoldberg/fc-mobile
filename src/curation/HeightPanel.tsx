@@ -213,6 +213,7 @@ export function HeightPanel({ account, headId: tapped, figures, noFit, onClose }
             onInput={(e) => {
               setTyped(e.currentTarget.value);
               setQuestion(null);
+              if (said.check === undefined) setSaid({ text: '' });
             }}
           />
         </label>
