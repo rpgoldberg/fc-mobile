@@ -63,10 +63,10 @@ export class FakeCuration {
     return create(HeightRecordSchema, { headId: this.head,...this.stands, state: `state-${this.rev}`, undoChangeId: last?.id ?? '', changeId });
   }
 
-  card() {
+  /** Its card, naming only the id it was asked by: `asked`, else the last call's here. */
+  card(asked = (this.calls.findLast((c) => 'headId' in c.request)?.request['headId'] as string | undefined) ?? this.head) {
     return create(ProductCardSchema, {
-      // it names the id of the call that asked, as the service does
-      headId: this.head, requestedAs: [{ ref: { case: 'headId', value: (this.calls.findLast((c) => 'headId' in c.request)?.request['headId'] as string | undefined) ?? this.head } }], title: { value: this.title }, kind: ProductKind.FIGURE,
+      headId: this.head, requestedAs: [{ ref: { case: 'headId', value: asked } }], title: { value: this.title }, kind: ProductKind.FIGURE,
       ...(this.stands.heightMm === undefined ? {} : { heightMm: this.stands.heightMm }),
       ...(this.stands.origin === HeightOrigin.CORRECTED ? { heightCorrected: true } : {}),
     });

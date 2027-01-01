@@ -55,12 +55,12 @@ function wordsFor(out: Outcome, wish: Wish): { text: string; check?: true } {
   }
 }
 
-export function HeightPanel({ account, headId: tapped, figures, noFit, onClose }: HeightPanelProps) {
+export function HeightPanel({ account, headId, figures, noFit, onClose }: HeightPanelProps) {
   const session = useRef(requireSession()).current;
   const client = useRef(session.clients.curation(account)).current;
-  // the product's id now: an answer may name the survivor of a merge
-  const headId = useRef(tapped);
-  const figure = figures.find((f) => f.local.heads.includes(headId.current));
+  // every call asks by the id the figure was tapped under, also when an answer names another (the product was merged away): the old
+  // id reaches the survivor, and the survivor's card then names the old id, so it takes the place of the card kept here
+  const figure = figures.find((f) => f.local.heads.includes(headId));
   const shown = useRef(figure);
   shown.current = figure ?? shown.current;
   const name = shown.current?.name ?? '';
@@ -84,7 +84,7 @@ export function HeightPanel({ account, headId: tapped, figures, noFit, onClose }
     });
   const fetchCard = async (): Promise<ProductCard> => {
     const askedAt = Date.now();
-    const refs = [{ ref: { case: 'headId' as const, value: headId.current } }];
+    const refs = [{ ref: { case: 'headId' as const, value: headId } }];
     const card = (await session.clients.catalog.getProducts({ refs }, { timeoutMs: READ_TIMEOUT_MS })).products[0];
     if (card === undefined) throw new Error('no card in the answer');
     await keep(card, askedAt);
@@ -95,7 +95,6 @@ export function HeightPanel({ account, headId: tapped, figures, noFit, onClose }
    * fetched only where the record and the figure differ; later the figure may be one not drawn again yet, and proves nothing.
    */
   const adopt = async (next: HeightRecord, { card, opening = false }: { card?: ProductCard; opening?: boolean } = {}): Promise<boolean> => {
-    headId.current = next.headId;
     setRecord(next);
     setTyped(next.heightMm === undefined ? '' : String(next.heightMm));
     const held = shown.current;
@@ -130,7 +129,7 @@ export function HeightPanel({ account, headId: tapped, figures, noFit, onClose }
   const read = (after: (now: HeightRecord) => string, failed: string) =>
     run(async () => {
       try {
-        const now = await readHeight(client, headId.current);
+        const now = await readHeight(client, headId);
         await adopt(now, { opening: record === null });
         return { text: after(now) };
       } catch (err) {
@@ -174,11 +173,11 @@ export function HeightPanel({ account, headId: tapped, figures, noFit, onClose }
       return;
     }
     const held = waiting.current;
-    void send(held?.kind === 'set' && held.heightMm === height ? held : { kind: 'set', headId: headId.current, heightMm: height, expectedState: record.state, requestId: crypto.randomUUID() });
+    void send(held?.kind === 'set' && held.heightMm === height ? held : { kind: 'set', headId, heightMm: height, expectedState: record.state, requestId: crypto.randomUUID() });
   };
   const undo = () => {
     const held = waiting.current;
-    void send(held?.kind === 'undo' ? held : { kind: 'undo', headId: headId.current, changeId: record!.undoChangeId, expectedState: record!.state, requestId: crypto.randomUUID() });
+    void send(held?.kind === 'undo' ? held : { kind: 'undo', headId, changeId: record!.undoChangeId, expectedState: record!.state, requestId: crypto.randomUUID() });
   };
 
   return (

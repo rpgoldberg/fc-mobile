@@ -47,7 +47,7 @@ async function open(heightMm: number | null = 230, more: (r: LocalRig) => void |
   r.curation.head = HEAD;
   r.curation.can = true;
   r.curation.stands = heightMm === null ? { origin: HeightOrigin.NONE } : { heightMm, origin: HeightOrigin.LISTED };
-  r.clients.getProducts.mockImplementation(async () => create(GetProductsResponseSchema, { products: [r.curation.card()] }));
+  r.clients.getProducts.mockImplementation(async (req) => create(GetProductsResponseSchema, { products: [r.curation.card((req.refs![0]!.ref as { value: string }).value)] }));
   r.clients.getProducts.mockClear();
   await more(r);
   renderWithProviders(page);
@@ -459,17 +459,33 @@ describe('undo', () => {
 });
 
 describe('the panel holds its figure by id', () => {
-  it('the product was merged away: it goes on with the survivor', async () => {
-    const r = await open();
+  // it goes on asking by the id the device knows: that names the survivor, and the answered card then names the id it replaces
+  it.each([
+    ['before the panel opens', true],
+    ['while it is open', false],
+  ])('the product was merged away %s: one card, the survivor\'s, holds what was saved and what was undone', async (_when, before) => {
+    const merge = (x: LocalRig) => void (x.curation.head = headOf(5));
+    const r = await open(230, before ? merge : undefined);
     await ready();
-    r.curation.head = headOf(5);
+    merge(r);
+    const held = async () => (await r.store.listProducts()).map((p) => [p.head_id, p.card.heightMm]);
     await save('200');
     await says('Saved');
-    expect((await r.store.listProducts()).map((p) => p.head_id)).toEqual([headOf(5)]);
+    expect(await held()).toEqual([[headOf(5), 200]]);
     await waitFor(() => expect(text()).toContain('Made up'));
     fireEvent.click(button('Undo'));
     await says('Undone');
-    expect(r.curation.calls.at(-1)!.request['headId']).toBe(headOf(5));
+    expect(await held()).toEqual([[headOf(5), 230]]);
+    expect(new Set(r.curation.calls.flatMap((c) => (c.method === 'getCapabilities' ? [] : [c.request['headId']])))).toEqual(new Set([HEAD]));
+  });
+
+  it('merged and corrected elsewhere before the panel opens: the survivor\'s card replaces the old one', async () => {
+    const r = await open(230, (x) => {
+      x.curation.head = headOf(5);
+      x.curation.elsewhere(240);
+    });
+    await ready();
+    expect((await r.store.listProducts()).map((p) => [p.head_id, p.card.heightMm])).toEqual([[headOf(5), 240]]);
   });
 
   it('a card with other names of the product keeps them', async () => {
