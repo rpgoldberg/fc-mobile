@@ -116,6 +116,37 @@ describe('an answer asked for before a save', () => {
     expect((await d.store.listProducts()).map((p) => p.head_id).sort()).toEqual([OTHER, survivor].sort());
   });
 
+  it('asked in the very millisecond of the save, it may be older: the saved card stays', async () => {
+    const d = await device();
+    await d.engine.trigger('start');
+    await d.save(200);
+    await d.engine.write((store) => store.putProducts([card(HEAD, 230)], d.clock.wall));
+    expect(await d.heightOf(HEAD)).toEqual([200, true]);
+  });
+
+  it('a save of another figure after it leaves the first one guarded', async () => {
+    const d = await device();
+    await d.engine.trigger('start');
+    const asked = d.clock.wall;
+    d.clock.wall += 1000;
+    await d.save(200);
+    d.clock.wall += 1000;
+    await d.engine.write((store) => store.putCorrectedCard(card(OTHER, 120, { heightCorrected: true })));
+    await d.engine.write((store) => store.putProducts([card(HEAD, 230), card(OTHER, 100)], asked));
+    expect([await d.heightOf(HEAD), await d.heightOf(OTHER)]).toEqual([[200, true], [120, true]]);
+  });
+
+  it('a card fetched for the panel counts from when it was asked for: a sync asked after that, before it arrived, is newer', async () => {
+    const d = await device();
+    await d.engine.trigger('start');
+    const panelAsked = d.clock.wall;
+    const syncAsked = panelAsked + 1000;
+    d.clock.wall += 2000;
+    await d.engine.write((store) => store.putCorrectedCard(card(HEAD, 230), panelAsked));
+    await d.engine.write((store) => store.putProducts([card(HEAD, 240, { heightCorrected: true })], syncAsked));
+    expect(await d.heightOf(HEAD)).toEqual([240, true]);
+  });
+
   it('a card fetched for the panel, asked before a later save, is too old too', async () => {
     const d = await device();
     await d.engine.trigger('start');

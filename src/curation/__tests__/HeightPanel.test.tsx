@@ -488,6 +488,26 @@ describe('the panel holds its figure by id', () => {
     expect((await r.store.listProducts()).map((p) => [p.head_id, p.card.heightMm])).toEqual([[headOf(5), 240]]);
   });
 
+  it('a card the panel asked for before a save made elsewhere on this device does not replace the saved one', async () => {
+    let go!: () => void;
+    const held = new Promise<void>((res) => (go = res));
+    const r = await open(230, (x) => {
+      x.curation.elsewhere(240);
+      x.clients.getProducts.mockImplementation(async () => {
+        const old = x.curation.card(HEAD);
+        await held;
+        return create(GetProductsResponseSchema, { products: [old] });
+      });
+    });
+    await waitFor(() => expect(r.clients.getProducts).toHaveBeenCalledTimes(1));
+    // another page of the app saves meanwhile (the store's clock is the test's: set it past the moment the panel asked)
+    r.clock.wall = Date.now() + 1000;
+    await r.engine.write((store) => store.putCorrectedCard({ ...r.curation.card(HEAD), heightMm: 210 }));
+    go();
+    await idle();
+    expect((await cardNow(r)).heightMm).toBe(210);
+  });
+
   it('a card with other names of the product keeps them', async () => {
     const other = headOf(7);
     const r = await open(230, (x) =>
