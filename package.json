@@ -22,7 +22,7 @@
     "@bufbuild/protobuf": "^2.15.0",
     "@connectrpc/connect": "^2.2.0",
     "@connectrpc/connect-web": "^2.2.0",
-    "@figurecollecting/fc-api-contract": "0.12.1",
+    "@figurecollecting/fc-api-contract": "0.13.0",
     "@figurecollecting/fc-shared": "^1.6.0",
     "@preact/signals": "^2.8.2",
     "@tanstack/react-query": "^5.102.8",
